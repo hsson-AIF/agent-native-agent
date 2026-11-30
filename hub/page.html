@@ -54,6 +54,12 @@ th { font-size: 12px; color: var(--muted); font-weight: 500; }
 .err { color: var(--bad); font-size: 13px; }
 .opts { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 10px; font-size: 13px; }
 .hidden { display: none !important; }
+.seg { display: inline-flex; gap: 4px; margin: 10px 0 0; padding: 3px; background: var(--chip); border-radius: 10px; flex-wrap: wrap; }
+.seg button.b { border-color: transparent; background: none; color: var(--muted); padding: 5px 10px; }
+.seg button.b.on { background: var(--panel); color: var(--ink); border-color: var(--line); }
+.cmdwrap { position: relative; }
+.cmdwrap pre { padding-right: 76px; }
+.cmdwrap .copy { position: absolute; top: 6px; right: 6px; padding: 3px 9px; font-size: 12px; }
 @media (max-width: 640px) { header { flex-wrap: wrap; } header .meta { width: 100%; order: 3; } }
 </style>
 </head>
@@ -119,19 +125,56 @@ $('logout').onclick = async () => { await api('POST', '/api/logout', {}); locati
 
 // ---- machines ----
 let shownToken = null; // id of the join command on screen, cleared once it is revoked, used or expired
+let joinUrl = '';
+// The join URL is only [A-Za-z0-9:/.?=_-] (token is base64url), so the Windows forms need no quoting.
+// Windows PowerShell 5.1 re-encodes text in a native pipe (CRLF, non-ASCII → ?), which breaks the script in bash;
+// handing the pipe to cmd keeps the bytes as they are, and works the same in PowerShell 7.
+const JOIN_OS = {
+  unix: { label: 'macOS / Linux', cmd: (u, t) => `curl -fsSL '${u}' | ssh ${t} sudo bash`,
+    hint: 'Terminal (zsh or bash).' },
+  ps: { label: 'Windows PowerShell', cmd: (u, t) => `cmd /c 'curl.exe -fsSL ${u} | ssh ${t} sudo bash'`,
+    hint: 'Windows 10 1803+ / 11 have curl.exe and ssh built in. Runs the pipe in cmd so the script reaches the machine unchanged.' },
+  cmd: { label: 'Windows Command Prompt', cmd: (u, t) => `curl.exe -fsSL ${u} | ssh ${t} sudo bash`,
+    hint: 'Windows 10 1803+ / 11 have curl.exe and ssh built in.' },
+};
+let joinOs = (() => {
+  try { const v = localStorage.getItem('hub.joinOs'); if (JOIN_OS[v]) return v; } catch {}
+  return /win/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '') ? 'ps' : 'unix';
+})();
+function renderJoin() {
+  const pre = $('jCmd'); if (!pre || !joinUrl) return;
+  const raw = $('jTarget').value.trim();
+  const ok = /^[A-Za-z0-9._-]+(@[A-Za-z0-9._-]+)?$/.test(raw);
+  const target = ok ? raw : 'USER@HOST';
+  pre.textContent = JOIN_OS[joinOs].cmd(joinUrl, target);
+  $('jHint').textContent = (raw && !ok ? 'That SSH address has characters a shell would read differently — use user@host or a name from ~/.ssh/config (put a custom port there). ' : '') + JOIN_OS[joinOs].hint;
+  $('jCopy').disabled = !ok;
+  $('joinOut').querySelectorAll('[data-os]').forEach((b) => b.classList.toggle('on', b.dataset.os === joinOs));
+}
 $('addMachine').onclick = () => { $('addCard').classList.remove('hidden'); $('joinOut').innerHTML = ''; $('mName').focus(); };
 $('mCancel').onclick = () => $('addCard').classList.add('hidden');
 $('mCreate').onclick = async () => {
   try {
     const r = await api('POST', '/api/machines/join-token', { name: $('mName').value.trim() });
     shownToken = r.id;
-    const url = `${location.origin}/machine/join.sh?token=${r.token}`;
-    const viaPc = `curl -fsSL '${url}' | ssh <machine> sudo bash`;
-    const onMachine = `curl -fsSL '${url}' | sudo bash`;
+    joinUrl = `${location.origin}/machine/join.sh?token=${r.token}`;
     $('joinOut').innerHTML = `<p class="small">Valid for 1 hour and can be used once (the script carries the Hub connection key). Setup starts by itself when the machine connects.</p>
-      <p class="small"><b>From your PC</b> (it reaches this Hub page and the machine over SSH; replace &lt;machine&gt;):</p><pre>${esc(viaPc)}</pre>
+      <p class="small"><b>Run it on your PC</b> — the PC that has this Hub page open and can reach the machine over SSH. The machine itself must be Linux (Ubuntu 22.04+/Debian 12+).</p>
+      <div class="row"><label class="small">Machine SSH address <input id="jTarget" placeholder="user@host or an ~/.ssh/config name" size="34" spellcheck="false" autocomplete="off"></label></div>
+      <div class="seg" role="tablist">${Object.entries(JOIN_OS).map(([k, o]) => `<button class="b" role="tab" data-os="${k}">${esc(o.label)}</button>`).join('')}</div>
+      <div class="cmdwrap"><pre id="jCmd"></pre><button class="b copy" id="jCopy">Copy</button></div>
+      <p class="small muted" id="jHint"></p>
+      <p class="small muted">The SSH user needs <code>sudo</code> without a password prompt (the script arrives on stdin, so sudo can't ask), or use <code>root@host</code>.</p>
       ${r.tunnel ? `<p class="small muted">The machine reaches the Hub through an SSH tunnel to <code>${esc(state.config.tunnel)}</code> that this script sets up.</p>`
-        : `<p class="small"><b>On the machine</b> (if it can open this Hub address):</p><pre>${esc(onMachine)}</pre>`}`;
+        : `<p class="small"><b>Or on the machine itself</b> (if it can open this Hub address):</p><pre>${esc(`curl -fsSL '${joinUrl}' | sudo bash`)}</pre>`}`;
+    $('jTarget').oninput = renderJoin;
+    $('joinOut').querySelector('.seg').onclick = (e) => { const k = e.target.dataset.os; if (!k) return; joinOs = k; try { localStorage.setItem('hub.joinOs', k); } catch {} renderJoin(); };
+    $('jCopy').onclick = async () => {
+      try { await navigator.clipboard.writeText($('jCmd').textContent); $('jCopy').textContent = 'Copied'; }
+      catch { getSelection().selectAllChildren($('jCmd')); $('jCopy').textContent = 'Press Ctrl/⌘+C'; }
+      setTimeout(() => { const b = $('jCopy'); if (b) b.textContent = 'Copy'; }, 1500);
+    };
+    renderJoin();
     $('mName').value = '';
   } catch (e) { $('joinOut').innerHTML = `<p class="err">${esc(e.message)}</p>`; }
 };
@@ -142,7 +185,7 @@ function statusPill(m) {
 }
 function renderMachines() {
   if (shownToken && !state.tokens.some((t) => t.id === shownToken)) {
-    shownToken = null;
+    shownToken = null; joinUrl = '';
     $('joinOut').innerHTML = '<p class="small muted">That join command can no longer be used (revoked, used or expired).</p>';
   }
   $('tokens').innerHTML = state.tokens.length ? `<div class="card small">Waiting to join: ${state.tokens.map((t) =>
