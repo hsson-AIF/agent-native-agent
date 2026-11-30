@@ -105,7 +105,14 @@ input { font-family: inherit; }
 .hub-back svg { width: 15px; height: 15px; flex: 0 0 auto; }
 .hub-back .hb-name { color: var(--text-weak); font-weight: 600; margin-left: 3px; padding-left: 8px; border-left: 1px solid var(--line); max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
 .hub-back .hb-name:empty { display: none; }
-@media (max-width: 560px) { .hub-back { padding: 0 10px 0 6px; } .hub-back .hb-name { display: none; } }
+/* 자리가 모자라면 이름 → "Hub" 글자 순으로 접는다(fitHubBack) — 채팅을 열어 위쪽 바가 좁아질 때 */
+.hub-back.nm .hb-name { display: none; }
+.hub-back.tx { padding: 0; width: 34px; justify-content: center; } .hub-back.tx .hb-t { display: none; }
+.hub-back.gone { display: none; }   /* 그래도 하위 탭을 밀어내면 위쪽 바에서 빼고 ANA 메뉴의 "‹ ANA Hub"만 둔다 */
+.tabstrip .hub-menu { display: flex; align-items: center; gap: 6px; height: 42px; padding: 0 12px; border-radius: var(--r-xs); color: var(--text-weak); font-size: 14.5px; font-weight: 700; letter-spacing: -0.02em; text-decoration: none; }
+.tabstrip .hub-menu:hover { background: var(--surface-2); color: var(--text); }
+.tabstrip .hub-menu svg { width: 16px; height: 16px; }
+.tabstrip .hub-menu[hidden], .tabstrip .tm-sep[hidden] { display: none; }
 /* ANA 토글 버튼 */
 .mode-toggle { flex: 0 0 auto; align-self: center; display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px 0 6px; margin-right: 8px;
   border-radius: 999px; background: var(--surface-2); color: var(--text-weak); font-size: 12.5px; font-weight: 700; letter-spacing: .02em; transition: background .15s, color .15s; }
@@ -1283,10 +1290,12 @@ html.kb-open .chat-dock .composer { margin-bottom: 2px; }
 <div id="main">
   <nav class="topnav" aria-label="Main menu">
     <!-- Hub에서 연 샌드박스일 때만 보이는 '‹ Hub · 이름' — /__hub/info 가 답할 때만 -->
-    <a class="hub-back" id="hubBack" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg><span>Hub</span><span class="hb-name" id="hubBackName"></span></a>
+    <a class="hub-back" id="hubBack" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg><span class="hb-t">Hub</span><span class="hb-name" id="hubBackName"></span></a>
     <button class="topnav-brand" id="brandBtn" aria-haspopup="true" aria-expanded="false" aria-controls="tabMenu" aria-label="Menu"><img src="/ana-logo.png" alt="ANA logo"><span class="bname">ANA</span><span class="bcur" id="brandCur">Work</span><svg class="bchev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg><span class="tbadge" id="brandBadge"></span></button>
     <!-- 메뉴: ANA 로고를 누르면 열리는 드롭다운 -->
     <div class="tabstrip" id="tabMenu" role="tablist" aria-orientation="vertical" hidden>
+      <a class="hub-menu" id="hubMenu" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>ANA Hub</a>
+      <div class="tm-sep" id="hubMenuSep" role="presentation" hidden></div>
       <button class="tab" data-view="prd" role="tab" aria-selected="false">PRD</button>
       <button class="tab on" data-view="work" role="tab" aria-selected="true">Work</button>
       <button class="tab" data-view="knowledge" role="tab" aria-selected="false">Knowledge</button>
@@ -1639,6 +1648,19 @@ fetch('/__hub/info', { cache: 'no-store' }).then((r) => r.ok ? r.json() : null).
   $('hubBackName').textContent = i.sandbox || '';
   a.title = `Back to the ANA Hub${i.sandbox ? ` — ${i.sandbox}${i.machine ? ' on ' + i.machine : ''}` : ''}`;
   a.hidden = false;
+  a.setAttribute('aria-label', a.title);
+  // 위쪽 바가 넘치면 이름, 그다음 "Hub" 글자를 숨긴다. 바의 너비나 하위 탭이 바뀔 때마다 다시 잰다.
+  $('hubMenu').href = i.hub; $('hubMenu').title = a.title; $('hubMenu').hidden = false; $('hubMenuSep').hidden = false;
+  // 하위 탭(#topSub)은 줄어들며 안에서 스크롤되므로 바 전체뿐 아니라 하위 탭이 넘치는지도 본다.
+  const bar = a.parentElement, sub = $('topSub');
+  const tight = () => bar.scrollWidth > bar.clientWidth || (sub && !sub.hidden && sub.scrollWidth > sub.clientWidth + 1);
+  const fitHubBack = () => {
+    a.classList.remove('nm', 'tx', 'gone');
+    for (const step of ['nm', 'tx', 'gone']) { if (!tight()) break; a.classList.add(step); }
+  };
+  const ro = new ResizeObserver(fitHubBack);
+  ro.observe(bar); if ($('topSub')) ro.observe($('topSub'));
+  fitHubBack();
 }).catch(() => {});
 let sessionAlive = false, busy = false, atBottom = true;
 // 칩·첨부 상태는 부트스트랩(setMode 등)보다 먼저 초기화돼야 한다 — let은 호이스팅돼도 TDZ라
