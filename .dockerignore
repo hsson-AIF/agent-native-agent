@@ -9,6 +9,7 @@ _workspace
 .github
 .devcontainer
 machine
+hub
 **/.DS_Store
 *.log
 *.jsonl

@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# ANA machine bootstrap — installs everything a machine needs to run ANA sandboxes.
+# ANA machine setup — installs everything a machine needs to run ANA sandboxes.
 # Safe to run again: each step checks first and only does what is missing.
+# Normally the Hub runs this: after a machine joins (machine/join.sh), the Machine agent
+# downloads this script from the Hub and runs it, streaming the output to the Hub page.
 #
 #   sudo bash machine/install.sh [options]
 #     --runtime auto|runsc|kata|runc   sandbox runtime (auto: kata if already installed and KVM works, else gVisor)
 #     --source <git url>  --ref <ref>  where the sandbox image is built from
-#     --hub <url> --token <join token> register this machine with a Hub (P1; until then tools only)
+#     --hub <url>                      the Hub this machine belongs to (recorded in machine.env)
 #     --allow-docker-restart           allow restarting docker to register a runtime even when
 #                                      other (non-ANA) containers are running on this machine
 #     --dry-run                        print what would change, change nothing
@@ -17,7 +19,7 @@ set -euo pipefail
 RUNTIME=auto
 SOURCE=https://github.com/hsson-AIF/agent-native-agent.git
 REF=feat/sandboxed-agent-runners
-HUB='' TOKEN='' ALLOW_RESTART=0 DRY=0
+HUB='' ALLOW_RESTART=0 DRY=0
 PREFIX=/opt/ana-machine
 CONF_DIR=/etc/ana-machine
 TEST_IMAGE=busybox:1.36
@@ -32,7 +34,7 @@ while [ $# -gt 0 ]; do
     --source) SOURCE=$2; shift 2 ;;
     --ref) REF=$2; shift 2 ;;
     --hub) HUB=$2; shift 2 ;;
-    --token) TOKEN=$2; shift 2 ;;
+    --token) shift 2 ;;   # accepted for older callers; joining is machine/join.sh
     --allow-docker-restart) ALLOW_RESTART=1; shift ;;
     --dry-run) DRY=1; shift ;;
     -h|--help) sed -n 2,16p "$0"; exit 0 ;;
@@ -233,14 +235,6 @@ ANA_HOST_NETGUARD=1
 ANA_RESOLV=$CONF_DIR/resolv.conf
 ANA_HUB_URL=$HUB
 CONF
-fi
-
-# ---- 8. Hub registration ------------------------------------------------------
-if [ -n "$HUB" ]; then
-  [ -n "$TOKEN" ] || die "--hub needs --token"
-  # P1: download the machine agent from the Hub, exchange the join token for a machine key,
-  # install ana-machine.service. The Hub is not built yet, so stop here on purpose.
-  log "Hub registration is not available yet (P1). Tools are installed; re-run with --hub when the Hub is up."
 fi
 
 log "done — runtime $RUNTIME, image ana-sandbox:current ($REV), network ana-sbx"

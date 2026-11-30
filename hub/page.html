@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ANA Hub</title>
+<style>
+:root {
+  --bg: #f6f6f3; --panel: #ffffff; --ink: #1c1c1a; --muted: #6b6b63; --line: #e3e3dd;
+  --accent: #2f5bd3; --ok: #1f7a3d; --warn: #a15c00; --bad: #b42318; --chip: #efefe9; --code: #f1f1ec;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #151513; --panel: #1d1d1b; --ink: #ecece6; --muted: #9a9a90; --line: #2f2f2b;
+    --accent: #7c9cff; --ok: #5ccf84; --warn: #e0a350; --bad: #ff7b6e; --chip: #2a2a27; --code: #232320; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { display: flex; align-items: center; gap: 16px; padding: 14px 20px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 2; }
+header h1 { font-size: 16px; margin: 0; }
+header .meta { color: var(--muted); font-size: 12px; }
+header .sp { flex: 1; }
+nav { display: flex; gap: 4px; }
+nav button { background: none; border: 0; padding: 6px 10px; border-radius: 7px; color: var(--muted); cursor: pointer; font: inherit; }
+nav button.on { background: var(--chip); color: var(--ink); }
+main { max-width: 1100px; margin: 0 auto; padding: 20px 16px 60px; }
+h2 { font-size: 15px; margin: 0; }
+.bar { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; flex-wrap: wrap; }
+.bar .sp { flex: 1; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
+.row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.name { font-weight: 600; font-size: 15px; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 99px; background: var(--chip); font-size: 12px; }
+.pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.pill.ok::before { background: var(--ok); } .pill.warn::before { background: var(--warn); } .pill.bad::before { background: var(--bad); }
+.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px 16px; margin: 10px 0 4px; font-size: 12.5px; }
+.facts div span { color: var(--muted); display: block; font-size: 11.5px; }
+button.b { font: inherit; font-size: 13px; padding: 6px 11px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
+button.b:hover { border-color: var(--muted); }
+button.b.primary { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+button.b.danger { color: var(--bad); }
+button.b:disabled { opacity: .5; cursor: default; }
+input, select { font: inherit; padding: 6px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+pre { background: var(--code); border-radius: 8px; padding: 10px 12px; overflow: auto; font: 12px/1.5 ui-monospace, Menlo, monospace; margin: 8px 0 0; white-space: pre-wrap; word-break: break-all; }
+pre.log { max-height: 360px; white-space: pre; word-break: normal; }
+.last { font: 12px ui-monospace, Menlo, monospace; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 6px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+th { font-size: 12px; color: var(--muted); font-weight: 500; }
+.tablewrap { overflow-x: auto; }
+.actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.empty { color: var(--muted); padding: 18px 4px; }
+.err { color: var(--bad); font-size: 13px; }
+.opts { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 10px; font-size: 13px; }
+.hidden { display: none !important; }
+@media (max-width: 640px) { header { flex-wrap: wrap; } header .meta { width: 100%; order: 3; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>ANA Hub</h1>
+  <nav>
+    <button data-tab="machines" class="on">Machines</button>
+    <button data-tab="sandboxes">Sandboxes</button>
+    <button data-tab="activity">Activity</button>
+  </nav>
+  <span class="sp"></span>
+  <span class="meta" id="meta"></span>
+  <button class="b" id="logout">Sign out</button>
+</header>
+<main>
+  <section id="tab-machines">
+    <div class="bar"><h2>Machines</h2><span class="sp"></span><button class="b primary" id="addMachine">Add machine</button></div>
+    <div class="card hidden" id="addCard">
+      <div class="row"><input id="mName" placeholder="machine name, e.g. home-vm-110" size="30"><button class="b primary" id="mCreate">Create join command</button><button class="b" id="mCancel">Cancel</button></div>
+      <div id="joinOut"></div>
+    </div>
+    <div id="tokens"></div>
+    <div id="machines"></div>
+  </section>
+  <section id="tab-sandboxes" class="hidden">
+    <div class="bar"><h2>Sandboxes</h2><span class="sp"></span>
+      <input id="sName" placeholder="name, e.g. quotes" size="18">
+      <select id="sMachine"><option value="">any ready machine</option></select>
+      <button class="b primary" id="sCreate">Create sandbox</button></div>
+    <div class="err" id="sErr"></div>
+    <div class="card tablewrap"><table><thead><tr><th>Name</th><th>Machine</th><th>State</th><th>Port</th><th></th></tr></thead><tbody id="sandboxes"></tbody></table></div>
+    <pre class="log hidden" id="sLogs"></pre>
+  </section>
+  <section id="tab-activity" class="hidden">
+    <div class="bar"><h2>Activity</h2></div>
+    <div class="card tablewrap"><table><tbody id="audit"></tbody></table></div>
+  </section>
+</main>
+<script>
+'use strict';
+let state = { machines: [], sandboxes: [], tokens: [], audit: [], config: {} };
+const openLogs = new Set();
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ago = (t) => { if (!t) return '—'; const s = Math.round((Date.now() - t) / 1000); return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)}m ago` : `${Math.round(s / 3600)}h ago`; };
+async function api(method, url, body) {
+  const r = await fetch(url, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  if (r.status === 401) { location.reload(); throw new Error('login required'); }
+  const ct = r.headers.get('content-type') || '';
+  const data = ct.includes('json') ? await r.json() : await r.text();
+  if (!r.ok) throw new Error((data && data.error) || r.status);
+  return data;
+}
+
+document.querySelectorAll('nav button').forEach((b) => b.onclick = () => {
+  document.querySelectorAll('nav button').forEach((x) => x.classList.toggle('on', x === b));
+  for (const t of ['machines', 'sandboxes', 'activity']) $('tab-' + t).classList.toggle('hidden', t !== b.dataset.tab);
+});
+$('logout').onclick = async () => { await api('POST', '/api/logout', {}); location.reload(); };
+
+// ---- machines ----
+$('addMachine').onclick = () => { $('addCard').classList.remove('hidden'); $('joinOut').innerHTML = ''; $('mName').focus(); };
+$('mCancel').onclick = () => $('addCard').classList.add('hidden');
+$('mCreate').onclick = async () => {
+  try {
+    const r = await api('POST', '/api/machines/join-token', { name: $('mName').value.trim() });
+    const url = `${location.origin}/machine/join.sh?token=${r.token}`;
+    const viaPc = `curl -fsSL '${url}' | ssh <machine> sudo bash`;
+    const onMachine = `curl -fsSL '${url}' | sudo bash`;
+    $('joinOut').innerHTML = `<p class="small">Valid for 24 hours, once. Setup starts by itself when the machine connects.</p>
+      <p class="small"><b>From your PC</b> (it reaches this Hub page and the machine over SSH; replace &lt;machine&gt;):</p><pre>${esc(viaPc)}</pre>
+      ${r.tunnel ? `<p class="small muted">The machine reaches the Hub through an SSH tunnel to <code>${esc(state.config.tunnel)}</code> that this script sets up.</p>`
+        : `<p class="small"><b>On the machine</b> (if it can open this Hub address):</p><pre>${esc(onMachine)}</pre>`}`;
+    $('mName').value = '';
+  } catch (e) { $('joinOut').innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+};
+
+function statusPill(m) {
+  const cls = { ready: 'ok', provisioning: 'warn', joining: 'warn', cordoned: 'warn', failed: 'bad', removed: '' }[m.status] || '';
+  return `<span class="pill ${cls}">${esc(m.status)}</span> <span class="pill ${m.online ? 'ok' : 'bad'}">${m.online ? 'online' : 'offline'}</span>`;
+}
+function renderMachines() {
+  $('tokens').innerHTML = state.tokens.length ? `<div class="card small">Waiting to join: ${state.tokens.map((t) =>
+    `<b>${esc(t.name)}</b> <span class="muted">(expires ${new Date(t.expires).toLocaleString()})</span> <button class="b" data-revoke="${esc(t.id)}">Revoke</button>`).join(' · ')}</div>` : '';
+  const ms = state.machines;
+  if (!ms.length) { $('machines').innerHTML = '<div class="empty">No machines yet. Use “Add machine” to connect one.</div>'; }
+  else $('machines').innerHTML = ms.map((m) => {
+    const f = m.facts || {}, st = m.stats || {}, su = m.setup || {};
+    const running = m.status === 'provisioning' && su.ok == null;
+    return `<div class="card" data-m="${esc(m.id)}">
+      <div class="row"><span class="name">${esc(m.name)}</span>${statusPill(m)}<span class="muted small">${esc(m.hostname || '')} · ${esc(m.os || '')} · ${esc(m.id)}</span></div>
+      <div class="facts">
+        <div><span>CPU / memory</span>${esc(f.cpus ?? '—')} cpu · ${esc(st.memAvailGiB ?? '—')} / ${esc(f.memGiB ?? '—')} GiB free</div>
+        <div><span>Disk free</span>${f.disk ? `${esc((st.disk || f.disk).freeGiB)} / ${esc(f.disk.totalGiB)} GiB` : '—'}</div>
+        <div><span>Docker · runtime</span>${esc(f.docker || '—')} · ${esc(f.runtime || '—')}</div>
+        <div><span>Sandbox image</span>${esc(f.imageRev || '—')}${f.imageRev && state.config.ref && !state.config.ref.startsWith(f.imageRev) ? ' <span class="pill warn">update available</span>' : ''}</div>
+        <div><span>Sandboxes</span>${esc(m.sandboxCount)}${m.unmanaged && m.unmanaged.length ? ` <span class="muted">(+${m.unmanaged.length} not from Hub)</span>` : ''}</div>
+        <div><span>Last seen</span>${m.online ? 'now' : ago(m.lastSeen)}</div>
+      </div>
+      ${su.run ? `<div class="small">Setup ${su.dryRun ? '(dry run) ' : ''}${running ? `<b>running</b> · ${esc(su.lines || 0)} lines` : su.ok ? '<b style="color:var(--ok)">done</b>' : `<b style="color:var(--bad)">failed</b> (exit ${esc(su.code)})${su.error ? ' — ' + esc(su.error) : ''}`} · started ${ago(su.startedAt)}</div>
+        <div class="last">${esc(su.last || '')}</div>` : ''}
+      <div class="opts">
+        <label>Runtime <select data-opt="runtime">${['auto', 'runsc', 'kata', 'runc'].map((r) => `<option ${((m.opts || {}).runtime || 'auto') === r ? 'selected' : ''}>${r}</option>`).join('')}</select></label>
+        <label><input type="checkbox" data-opt="allowDockerRestart" ${(m.opts || {}).allowDockerRestart ? 'checked' : ''}> allow docker restart</label>
+        <label><input type="checkbox" data-opt="dryRun"> dry run</label>
+      </div>
+      <div class="actions" style="margin-top:10px">
+        <button class="b" data-act="log">${openLogs.has(m.id) ? 'Hide' : 'Show'} setup log</button>
+        <button class="b" data-act="ensure" ${!m.online || running || m.status === 'removed' ? 'disabled' : ''}>Run setup again</button>
+        ${m.status === 'removed' ? '' : m.cordoned ? '<button class="b" data-act="uncordon">Allow new sandboxes</button>' : '<button class="b" data-act="cordon">Stop new sandboxes</button>'}
+        ${m.status === 'removed' || !m.online ? '<button class="b danger" data-act="forget">Forget</button>' : '<button class="b danger" data-act="remove">Remove</button>'}
+      </div>
+      <pre class="log ${openLogs.has(m.id) ? '' : 'hidden'}" data-log="${esc(m.id)}"></pre>
+      <div class="err" data-err></div>
+    </div>`;
+  }).join('');
+  for (const id of openLogs) loadLog(id);
+}
+async function loadLog(id) {
+  const el = document.querySelector(`pre[data-log="${CSS.escape(id)}"]`);
+  if (!el) return;
+  const stick = el.scrollTop + el.clientHeight >= el.scrollHeight - 20;
+  el.textContent = await api('GET', `/api/machines/${id}/setup-log`).catch((e) => e.message) || '(no setup log yet)';
+  if (stick) el.scrollTop = el.scrollHeight;
+}
+$('tokens').onclick = async (e) => {
+  const id = e.target.dataset.revoke; if (!id) return;
+  await api('DELETE', `/api/join-tokens/${id}`);
+};
+$('machines').onclick = async (e) => {
+  const act = e.target.dataset.act; if (!act) return;
+  const card = e.target.closest('[data-m]'); const id = card.dataset.m;
+  const m = state.machines.find((x) => x.id === id);
+  const err = card.querySelector('[data-err]'); err.textContent = '';
+  try {
+    if (act === 'log') { openLogs.has(id) ? openLogs.delete(id) : openLogs.add(id); renderMachines(); return; }
+    if (act === 'ensure') {
+      const opt = (k) => card.querySelector(`[data-opt="${k}"]`);
+      await api('POST', `/api/machines/${id}/act`, { action: 'ensure', options: { runtime: opt('runtime').value, allowDockerRestart: opt('allowDockerRestart').checked, dryRun: opt('dryRun').checked } });
+      openLogs.add(id);
+    } else if (act === 'remove') {
+      if (!confirm(`Remove ${m.name}? The agent is uninstalled from the machine and it leaves this Hub. Docker, the sandbox image and sandbox data stay on the machine.`)) return;
+      await api('POST', `/api/machines/${id}/act`, { action: 'remove' });
+    } else if (act === 'forget') {
+      if (!confirm(`Forget ${m.name}? It disappears from this list. Nothing changes on the machine.`)) return;
+      await api('DELETE', `/api/machines/${id}`);
+    } else await api('POST', `/api/machines/${id}/act`, { action: act });
+  } catch (x) { err.textContent = x.message; }
+};
+
+// ---- sandboxes ----
+function sbState(s) {
+  if (s.busy) return `<span class="pill warn">${esc(s.busy)}…</span>`;
+  if (s.error && s.state !== 'running') return `<span class="pill bad">error</span> <span class="small muted">${esc(s.error)}</span>`;
+  const cls = s.state === 'running' ? (s.health === 'unhealthy' ? 'bad' : s.health === 'healthy' ? 'ok' : 'warn') : s.state === 'exited' ? '' : 'warn';
+  return `<span class="pill ${cls}">${esc(s.state || 'pending')}${s.health ? ' · ' + esc(s.health) : ''}</span>`;
+}
+function renderSandboxes() {
+  const mm = Object.fromEntries(state.machines.map((m) => [m.id, m]));
+  const sel = $('sMachine'); const cur = sel.value;
+  sel.innerHTML = '<option value="">any ready machine</option>' + state.machines.filter((m) => m.status === 'ready' && m.online)
+    .map((m) => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join('');
+  sel.value = cur;
+  $('sandboxes').innerHTML = state.sandboxes.length ? state.sandboxes.map((s) => `<tr data-s="${esc(s.name)}">
+    <td><b>${esc(s.name)}</b></td><td>${esc((mm[s.machine] || {}).name || s.machine)}</td><td>${sbState(s)}</td><td class="muted">${esc(s.port)}</td>
+    <td><div class="actions">
+      <button class="b primary" data-sa="open" ${s.state !== 'running' ? 'disabled' : ''}>Open</button>
+      ${s.state === 'running' ? '<button class="b" data-sa="stop">Stop</button><button class="b" data-sa="restart">Restart</button>' : '<button class="b" data-sa="start">Start</button>'}
+      <button class="b" data-sa="logs">Logs</button>
+      <button class="b danger" data-sa="delete">Delete</button></div></td></tr>`).join('')
+    : '<tr><td colspan="5" class="empty">No sandboxes yet.</td></tr>';
+}
+$('sCreate').onclick = async () => {
+  $('sErr').textContent = '';
+  try { await api('POST', '/api/sandboxes', { name: $('sName').value, machine: $('sMachine').value || undefined }); $('sName').value = ''; }
+  catch (e) { $('sErr').textContent = e.message; }
+};
+$('sandboxes').onclick = async (e) => {
+  const a = e.target.dataset.sa; if (!a) return;
+  const name = e.target.closest('[data-s]').dataset.s;
+  $('sErr').textContent = '';
+  try {
+    if (a === 'open') { const w = window.open('about:blank', '_blank'); const r = await api('GET', `/api/sandboxes/${name}/open`); w.location = r.url; return; }
+    if (a === 'logs') { const el = $('sLogs'); el.classList.remove('hidden'); el.textContent = `${name}\n` + await api('GET', `/api/sandboxes/${name}/logs`); return; }
+    let purge = false;
+    if (a === 'delete') {
+      if (!confirm(`Delete ${name}? The container is removed.`)) return;
+      purge = confirm(`Also delete ${name}'s data (its ANA folder and agent login)? This cannot be undone.\n\nOK = delete the data too · Cancel = keep the data volumes`);
+    }
+    await api('POST', `/api/sandboxes/${name}/act`, { action: a, purge });
+  } catch (x) { $('sErr').textContent = x.message; }
+};
+
+// ---- activity ----
+function renderAudit() {
+  $('audit').innerHTML = state.audit.map((a) => {
+    const { at, action, ...rest } = a;
+    return `<tr><td class="muted small" style="white-space:nowrap">${esc(new Date(at).toLocaleString())}</td><td>${esc(action)}</td><td class="small muted">${esc(Object.entries(rest).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}=${v}`).join(' '))}</td></tr>`;
+  }).join('') || '<tr><td class="empty">Nothing yet.</td></tr>';
+}
+
+function render() {
+  const c = state.config;
+  $('meta').textContent = `sandbox image ref ${String(c.ref || '').slice(0, 10)}${c.tunnel ? ' · machines join via ' + c.tunnel : ''}`;
+  // keep focus/inputs stable: skip machine re-render while the user is editing an option there
+  const active = document.activeElement;
+  if (!(active && active.closest && active.closest('#machines') && /SELECT|INPUT/.test(active.tagName))) renderMachines();
+  renderSandboxes(); renderAudit();
+}
+function connect() {
+  const es = new EventSource('/api/stream');
+  es.addEventListener('state', (ev) => { state = JSON.parse(ev.data); render(); });
+  es.onerror = () => { es.close(); setTimeout(() => api('GET', '/api/state').then((s) => { state = s; render(); connect(); }).catch(() => setTimeout(connect, 3000)), 2000); };
+}
+connect();
+setInterval(() => { for (const id of openLogs) loadLog(id); }, 2500);
+</script>
+</body>
+</html>
