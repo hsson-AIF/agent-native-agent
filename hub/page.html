@@ -101,7 +101,9 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ago = (t) => { if (!t) return '—'; const s = Math.round((Date.now() - t) / 1000); return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)}m ago` : `${Math.round(s / 3600)}h ago`; };
 async function api(method, url, body) {
-  const r = await fetch(url, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  // The Hub accepts changes only as JSON (its cross-site guard), so every non-GET request carries a JSON body.
+  const send = method !== 'GET';
+  const r = await fetch(url, { method, headers: send ? { 'content-type': 'application/json' } : {}, body: send ? JSON.stringify(body || {}) : undefined });
   if (r.status === 401) { location.reload(); throw new Error('login required'); }
   const ct = r.headers.get('content-type') || '';
   const data = ct.includes('json') ? await r.json() : await r.text();
@@ -116,11 +118,13 @@ document.querySelectorAll('nav button').forEach((b) => b.onclick = () => {
 $('logout').onclick = async () => { await api('POST', '/api/logout', {}); location.reload(); };
 
 // ---- machines ----
+let shownToken = null; // id of the join command on screen, cleared once it is revoked, used or expired
 $('addMachine').onclick = () => { $('addCard').classList.remove('hidden'); $('joinOut').innerHTML = ''; $('mName').focus(); };
 $('mCancel').onclick = () => $('addCard').classList.add('hidden');
 $('mCreate').onclick = async () => {
   try {
     const r = await api('POST', '/api/machines/join-token', { name: $('mName').value.trim() });
+    shownToken = r.id;
     const url = `${location.origin}/machine/join.sh?token=${r.token}`;
     const viaPc = `curl -fsSL '${url}' | ssh <machine> sudo bash`;
     const onMachine = `curl -fsSL '${url}' | sudo bash`;
@@ -137,8 +141,12 @@ function statusPill(m) {
   return `<span class="pill ${cls}">${esc(m.status)}</span> <span class="pill ${m.online ? 'ok' : 'bad'}">${m.online ? 'online' : 'offline'}</span>`;
 }
 function renderMachines() {
+  if (shownToken && !state.tokens.some((t) => t.id === shownToken)) {
+    shownToken = null;
+    $('joinOut').innerHTML = '<p class="small muted">That join command can no longer be used (revoked, used or expired).</p>';
+  }
   $('tokens').innerHTML = state.tokens.length ? `<div class="card small">Waiting to join: ${state.tokens.map((t) =>
-    `<b>${esc(t.name)}</b> <span class="muted">(expires ${new Date(t.expires).toLocaleString()})</span> <button class="b" data-revoke="${esc(t.id)}">Revoke</button>`).join(' · ')}</div>` : '';
+    `<b>${esc(t.name)}</b> <span class="muted">(expires ${new Date(t.expires).toLocaleString()})</span> <button class="b" data-revoke="${esc(t.id)}">Revoke</button>`).join(' · ')}<div class="err" id="tokErr"></div></div>` : '';
   const ms = state.machines;
   if (!ms.length) { $('machines').innerHTML = '<div class="empty">No machines yet. Use “Add machine” to connect one.</div>'; }
   else $('machines').innerHTML = ms.map((m) => {
@@ -182,7 +190,9 @@ async function loadLog(id) {
 }
 $('tokens').onclick = async (e) => {
   const id = e.target.dataset.revoke; if (!id) return;
-  await api('DELETE', `/api/join-tokens/${id}`);
+  e.target.disabled = true;
+  try { await api('DELETE', `/api/join-tokens/${id}`); }
+  catch (err) { e.target.disabled = false; const el = $('tokErr'); if (el) el.textContent = `Could not revoke: ${err.message}`; }
 };
 $('machines').onclick = async (e) => {
   const act = e.target.dataset.act; if (!act) return;

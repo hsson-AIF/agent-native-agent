@@ -406,8 +406,9 @@ function readBody(req, cap = 1e6) {
 }
 async function jsonBody(req) {
   const raw = await readBody(req);
-  const b = raw ? JSON.parse(raw) : {};
-  if (!b || typeof b !== 'object' || Array.isArray(b)) throw new Error('body must be a JSON object');
+  let b;
+  try { b = raw ? JSON.parse(raw) : {}; } catch { b = null; }
+  if (!b || typeof b !== 'object' || Array.isArray(b)) throw Object.assign(new Error('body must be a JSON object'), { status: 400 });
   return b;
 }
 function cookies(req) {
@@ -562,7 +563,7 @@ async function api(req, res, p) {
     S.tokens[sha256(token)] = { name, labels: b.labels || {}, createdAt: now(), expires: now() + TOKEN_TTL_MS };
     audit('machine.join-token', { machine: name });
     save();
-    return json(res, 200, { token, expires: now() + TOKEN_TTL_MS, tunnel: !!TUNNEL });
+    return json(res, 200, { token, id: sha256(token).slice(0, 8), expires: now() + TOKEN_TTL_MS, tunnel: !!TUNNEL });
   }
   if (seg[1] === 'machines' && seg[2]) {
     const m = S.machines[seg[2]];
@@ -608,7 +609,11 @@ async function api(req, res, p) {
     }
   }
   if (req.method === 'DELETE' && seg[1] === 'join-tokens' && seg[2]) {
-    for (const h of Object.keys(S.tokens)) if (h.startsWith(seg[2])) delete S.tokens[h];
+    // The page shows the first 8 hex chars of the token hash; take exactly that so a short prefix can't sweep several.
+    if (!/^[0-9a-f]{8}$/.test(seg[2])) return json(res, 400, { error: 'bad token id' });
+    const hits = Object.keys(S.tokens).filter((h) => h.startsWith(seg[2]));
+    if (!hits.length) return json(res, 404, { error: 'no such join command (already used, revoked or expired)' });
+    for (const h of hits) { audit('machine.join-token-revoked', { machine: S.tokens[h].name }); delete S.tokens[h]; }
     save();
     return json(res, 200, { ok: true });
   }
