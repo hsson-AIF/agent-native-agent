@@ -1,0 +1,14 @@
+.git
+.ana
+.ana-seeded
+node_modules
+_workspace
+.env*
+**/.secret*
+.claude/settings.local.json
+.github
+.devcontainer
+machine
+**/.DS_Store
+*.log
+*.jsonl

@@ -1,0 +1,45 @@
+# ANA sandbox — one container = ANA server + tmux + coding agent + the ANA folder.
+# Build from the repository root:   docker build -f sandbox/Dockerfile -t ana-sandbox:dev .
+# Prepare a machine:               sudo bash machine/install.sh   (builds this image as ana-sandbox:current)
+# Run one sandbox:                  sandbox/run.sh <name>-ana <host-port> [runsc|kata|runc]
+# Design: docs/design/sandboxed-agent-runners.ko.md
+FROM node:24.21.0-bookworm-slim
+
+# Pinned to the version checked with the Codespaces setup (.devcontainer/setup.sh).
+ARG CLAUDE_VERSION=2.1.296
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      tmux git ca-certificates curl procps tini ripgrep python3 less openssh-client iptables \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN npm install -g --no-audit --no-fund "@anthropic-ai/claude-code@${CLAUDE_VERSION}" \
+ && npm cache clean --force \
+ && su node -s /bin/sh -c 'claude --version' | grep -q "^${CLAUDE_VERSION} "
+
+# The template a new sandbox's ANA folder is seeded from (copied into the /ana volume on first start).
+# Dependencies are installed here, so a sandbox needs no npm access at run time.
+COPY --chown=node:node . /opt/ana-template
+RUN cd /opt/ana-template && su node -s /bin/sh -c 'npm ci --no-audit --no-fund && npm cache clean --force'
+
+COPY sandbox/netguard.sh /usr/local/bin/ana-netguard
+COPY sandbox/entrypoint.sh /usr/local/bin/ana-entrypoint
+COPY sandbox/agent.sh /usr/local/bin/ana-agent
+RUN chmod 755 /usr/local/bin/ana-netguard /usr/local/bin/ana-entrypoint /usr/local/bin/ana-agent \
+ && mkdir -p /ana && chown node:node /ana
+
+# Starts as root only to set the network guard inside the container's own network namespace,
+# then drops to uid 1000 with an empty capability bounding set (see netguard.sh).
+ENV HOME=/home/node \
+    LANG=C.UTF-8 LC_CTYPE=C.UTF-8 \
+    DISABLE_AUTOUPDATER=1 \
+    PORT=8809 BIND=0.0.0.0 \
+    ANA_NAME=sandbox-ana \
+    ANA_SUPERVISED=1 \
+    AGENT_CMD=ana-agent
+# Volumes are mounted by run.sh (/ana = ANA folder, /home/node = agent login); no VOLUME here,
+# so a run without -v does not leave anonymous volumes behind.
+EXPOSE 8809
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s \
+  CMD curl -fsS http://127.0.0.1:8809/api/health >/dev/null || exit 1
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/ana-netguard"]
