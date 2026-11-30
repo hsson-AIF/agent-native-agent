@@ -11,7 +11,7 @@
 #     --dry-run                        print what would change, change nothing
 #
 # What it sets up: base packages · Docker Engine · sandbox runtime (gVisor by default) ·
-# docker network ana-sbx · image ana-sandbox:<ref> · /etc/ana-machine/machine.env
+# docker network ana-sbx · host network guard · image ana-sandbox:<ref> · /etc/ana-machine/machine.env
 set -euo pipefail
 
 RUNTIME=auto
@@ -144,6 +144,59 @@ if ! docker network inspect ana-sbx >/dev/null 2>&1; then
     ana-sbx >/dev/null
 fi
 
+# ---- 5b. host network guard --------------------------------------------------
+# Sandboxes may reach the internet but not private ranges, this machine, or each other, and nothing
+# from the LAN may open a connection into them. Done on the host so it works for every runtime
+# (gVisor has no iptables inside the sandbox). Re-applied at boot and after docker restarts.
+install_host_guard() {
+  cat > /usr/local/sbin/ana-host-netguard <<'GUARD'
+#!/bin/sh
+# Managed by ANA machine/install.sh. Rules for the ana-sbx bridge (br-ana).
+set -e
+iptables -N ANA-SBX 2>/dev/null || iptables -F ANA-SBX
+iptables -A ANA-SBX -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+for n in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 224.0.0.0/4 $ANA_BLOCK_EXTRA; do
+  iptables -A ANA-SBX -i br-ana -d "$n" -j REJECT
+done
+iptables -A ANA-SBX -o br-ana -m conntrack --ctstate NEW -j DROP
+iptables -A ANA-SBX -j RETURN
+iptables -C DOCKER-USER -j ANA-SBX 2>/dev/null || iptables -I DOCKER-USER -j ANA-SBX
+iptables -C INPUT -i br-ana -m conntrack --ctstate NEW -j REJECT 2>/dev/null || iptables -I INPUT -i br-ana -m conntrack --ctstate NEW -j REJECT
+GUARD
+  chmod 755 /usr/local/sbin/ana-host-netguard
+  cat > /etc/systemd/system/ana-netguard.service <<'UNIT'
+[Unit]
+Description=ANA sandbox network guard (iptables for br-ana)
+After=docker.service
+Requires=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=-/etc/ana-machine/netguard.env
+ExecStart=/usr/local/sbin/ana-host-netguard
+
+[Install]
+WantedBy=multi-user.target docker.service
+UNIT
+  systemctl daemon-reload
+  systemctl enable --now ana-netguard.service >/dev/null
+  systemctl restart ana-netguard.service
+}
+log "installing host network guard (ana-netguard.service)"
+if [ "$DRY" = 0 ]; then
+  install_host_guard
+  iptables -C DOCKER-USER -j ANA-SBX >/dev/null 2>&1 || die "host network guard did not apply"
+fi
+# Public resolvers for sandboxes: docker's embedded DNS does not work under gVisor, and the
+# LAN resolver is a private address the guard blocks.
+if [ "$DRY" = 0 ]; then
+  install -d -m 0755 "$CONF_DIR"
+  printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\noptions timeout:2 attempts:2\n' > "$CONF_DIR/resolv.conf"
+  chmod 644 "$CONF_DIR/resolv.conf"
+fi
+
 # ---- 6. sandbox image ---------------------------------------------------------
 SRC=$PREFIX/src
 TAG=ana-sandbox:$(printf '%s' "$REF" | tr -c 'A-Za-z0-9_.-' '-' | cut -c1-100)
@@ -173,6 +226,8 @@ ANA_RUNTIME=$RUNTIME
 ANA_IMAGE=ana-sandbox:current
 ANA_IMAGE_REV=$REV
 ANA_NETWORK=ana-sbx
+ANA_HOST_NETGUARD=1
+ANA_RESOLV=$CONF_DIR/resolv.conf
 ANA_HUB_URL=$HUB
 CONF
 fi

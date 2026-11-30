@@ -20,6 +20,8 @@ if [ "${ANA_NETGUARD:-1}" = "1" ]; then
   iptables -A INPUT -i lo -j ACCEPT
   iptables -A INPUT -p tcp --dport "$PORT" ! -s "$GW" -j DROP
   echo "[netguard] private ranges blocked; :$PORT only from $GW"
+elif [ "${ANA_NETGUARD}" = "host" ]; then
+  echo "[netguard] guarded by the machine (host rules on br-ana)"
 else
   echo "[netguard] disabled (ANA_NETGUARD=0)" >&2
 fi

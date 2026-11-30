@@ -17,20 +17,30 @@ case "$NAME" in *-ana) ;; *) echo "name must end with -ana" >&2; exit 64 ;; esac
 case "$RUNTIME" in runsc|kata|runc) ;; *) echo "runtime: runsc, kata or runc (kata-fc has no virtiofs)" >&2; exit 64 ;; esac
 docker network inspect ana-sbx >/dev/null 2>&1 || { echo "network ana-sbx missing — run machine/install.sh first" >&2; exit 69; }
 
+# Network guard: on the host (machine/install.sh) when available, else inside the container.
+# gVisor has no iptables inside the sandbox, so runsc requires the host guard.
+if [ "${ANA_HOST_NETGUARD:-0}" = 1 ]; then
+  guard=(-e ANA_NETGUARD=host --cap-add SETUID --cap-add SETGID
+         -v "${ANA_RESOLV:-/etc/ana-machine/resolv.conf}:/etc/resolv.conf:ro")
+else
+  [ "$RUNTIME" = runsc ] && { echo "runsc needs the host network guard — run machine/install.sh" >&2; exit 69; }
+  guard=(-e ANA_NETGUARD=1 -e HOST_PUBLIC_IPS="${HOST_PUBLIC_IPS:-}"
+         --cap-add NET_ADMIN --cap-add SETUID --cap-add SETGID --dns 1.1.1.1 --dns 8.8.8.8)
+fi
+
 docker run -d \
   --name "sbx-$NAME" --hostname "$NAME" \
   --runtime "$RUNTIME" \
   --restart unless-stopped \
   --label ana.sandbox=1 --label ana.sandbox.name="$NAME" \
   --network ana-sbx \
-  --dns 1.1.1.1 --dns 8.8.8.8 \
   --sysctl net.ipv6.conf.all.disable_ipv6=1 \
-  -e ANA_NAME="$NAME" -e HOST_PUBLIC_IPS="${HOST_PUBLIC_IPS:-}" \
+  -e ANA_NAME="$NAME" "${guard[@]}" \
   -p "127.0.0.1:$PORT:8809" \
   -v "sbx-$NAME-ana:/ana" \
   -v "sbx-$NAME-home:/home/node" \
   --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=512m,mode=1777 \
-  --cap-drop ALL --cap-add NET_ADMIN --cap-add SETUID --cap-add SETGID \
+  --cap-drop ALL \
   --security-opt no-new-privileges \
   --cpus "${CPUS:-2}" --memory "$MEMORY" --memory-swap "$MEMORY" --pids-limit "${PIDS:-512}" \
   --ulimit core=0 --stop-timeout 20 \
