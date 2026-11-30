@@ -515,6 +515,11 @@ async function handle(req, res) {
   // ---- Hub page ----
   const allowedHost = h.name === 'localhost' || h.name === '127.0.0.1' || h.name === '[::1]' || (env.HUB_HOSTS || '').split(',').includes(h.name);
   if (!allowedHost) return text(res, 421, 'unknown host');
+  if (p === '/ana-logo.png' && req.method === 'GET') {
+    // The ANA logo, shared with the dashboard; public so the sign-in page can show it.
+    try { res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' }); return res.end(fs.readFileSync(path.join(ROOT, 'ana-logo.png'))); }
+    catch { return text(res, 404, 'not found'); }
+  }
   if (p === '/login' && req.method === 'POST') {
     const raw = await readBody(req, 4096);
     const token = new URLSearchParams(raw).get('token') || '';
@@ -679,13 +684,33 @@ async function api(req, res, p) {
 }
 
 function loginPage(bad) {
-  return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ANA Hub</title><style>body{font:15px system-ui,sans-serif;background:#f6f6f4;color:#1d1d1b;display:grid;place-items:center;min-height:100vh;margin:0}
-form{background:#fff;border:1px solid #e2e2de;border-radius:12px;padding:28px;width:min(360px,90vw)}h1{font-size:18px;margin:0 0 6px}
-p{color:#66665f;font-size:13px;margin:0 0 16px}input,button{width:100%;box-sizing:border-box;padding:10px;border-radius:8px;font:inherit}
-input{border:1px solid #d4d4ce;margin-bottom:10px}button{border:0;background:#1d1d1b;color:#fff;cursor:pointer}.bad{color:#b42318}</style>
-<form method="post" action="/login"><h1>ANA Hub</h1><p>Admin token: <code>${DATA}/admin-token</code></p>
-${bad ? '<p class="bad">Wrong token.</p>' : ''}<input name="token" type="password" placeholder="admin token" autofocus required><button>Sign in</button></form>`;
+  // Same tokens as the dashboard and the Hub page (zinc greys, navy accent, Pretendard).
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#F4F4F5" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#18181B" media="(prefers-color-scheme: dark)">
+<title>ANA Hub</title><link rel="icon" type="image/png" href="/ana-logo.png">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<style>
+:root{--bg:#F4F4F5;--surface:#FFFFFF;--surface-2:#FAFAFA;--text:#18181B;--text-sub:#52525B;--text-weak:#71717A;--line:#E4E4E7;--acc:#1E3A8A;--acc-strong:#172E6E;
+--danger:#E0342B;--danger-bg:#FDECEC;--sh:0 1px 2px rgba(24,24,27,.05),0 4px 16px rgba(24,24,27,.06);color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#18181B;--surface:#1F1F23;--surface-2:#27272A;--text:#FAFAFA;--text-sub:#D4D4D8;--text-weak:#A1A1AA;--line:#3F3F46;
+--acc:#7D99EE;--acc-strong:#B4C5F6;--danger:#FF9B93;--danger-bg:#4A1A18;--sh:0 1px 3px rgba(0,0,0,.4);color-scheme:dark}}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--text);font:14px/1.5 "Pretendard Variable",Pretendard,-apple-system,BlinkMacSystemFont,system-ui,"Segoe UI","Apple SD Gothic Neo",sans-serif;
+letter-spacing:-.01em;-webkit-font-smoothing:antialiased;display:grid;place-items:center;min-height:100vh;padding:16px}
+form{background:var(--surface);border-radius:20px;box-shadow:var(--sh);padding:28px 24px 24px;width:min(380px,100%)}
+.brand{display:flex;align-items:center;gap:9px;margin-bottom:18px}.brand img{width:34px;height:34px;border-radius:9px}
+.brand b{font-size:19px;letter-spacing:-.03em}.brand span{font-size:16px;font-weight:700;color:var(--text-sub);padding-left:9px;border-left:1px solid var(--line)}
+label{display:block;font-size:12.5px;font-weight:700;color:var(--text-weak);margin-bottom:7px}
+input{width:100%;height:48px;border:1.5px solid var(--line);border-radius:8px;padding:0 14px;font:inherit;font-size:15px;color:var(--text);background:var(--surface-2);outline:none}
+input:focus{border-color:var(--acc);background:var(--surface)}
+button{width:100%;height:48px;margin-top:12px;border:0;border-radius:8px;background:var(--acc);color:#fff;font:inherit;font-size:15px;font-weight:700;cursor:pointer}
+button:hover{background:var(--acc-strong)}
+.hint{margin-top:14px;font-size:12.5px;color:var(--text-weak);overflow-wrap:anywhere}.hint code{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:var(--text-sub)}
+.bad{margin-bottom:12px;padding:9px 12px;border-radius:8px;background:var(--danger-bg);color:var(--danger);font-size:13px;font-weight:700}
+</style>
+<form method="post" action="/login"><div class="brand"><img src="/ana-logo.png" alt="ANA logo"><b>ANA</b><span>Hub</span></div>
+${bad ? '<p class="bad">Wrong token.</p>' : ''}<label for="t">Admin token</label><input id="t" name="token" type="password" placeholder="admin token" autofocus required><button>Sign in</button>
+<p class="hint">On the Hub server: <code>${DATA}/admin-token</code></p></form>`;
 }
 
 // keepalive + dead-link detection for machine sockets; sweep expired tickets/sessions
