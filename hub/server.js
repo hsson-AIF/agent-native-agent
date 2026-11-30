@@ -474,6 +474,14 @@ async function handle(req, res) {
     }
     const sess = sbxSessions.get(cookies(req).ana_hub_sbx || '');
     if (!sess || sess.exp < now() || sess.name !== name) return text(res, 401, 'open this sandbox from the Hub page');
+    if (u.pathname === '/__hub/info' && req.method === 'GET') {
+      // The dashboard asks this to show "‹ Hub · <name>" in its top bar. Opened directly (not through the Hub)
+      // the path goes to the ANA server, which answers 404, and the dashboard shows nothing.
+      const port = h.port ? ':' + h.port : '';
+      const hub = env.HUB_PAGE_URL || `http://${SANDBOX_DOMAIN}${port}/`;
+      const m = S.machines[s.machine];
+      return json(res, 200, { hub, sandbox: s.name, machine: m ? m.name : null });
+    }
     return proxySandbox(req, res, s);
   }
 

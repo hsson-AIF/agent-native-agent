@@ -343,6 +343,17 @@
         "function renderDocs",
         "docDrop"
       ]
+    },
+    {
+      "id": "hub-link",
+      "title": "ANA Hub link — \"‹ Hub · name\" in the top bar",
+      "summary": "When the dashboard is opened through the ANA Hub, the top bar shows a \"‹ Hub · <sandbox name>\" link back to the Hub page. It asks /__hub/info (answered by the Hub only); opened directly, that path is 404 and nothing shows.",
+      "anchors": [
+        "hubBack",
+        "hubBackName",
+        "/__hub/info",
+        ".hub-back"
+      ]
     }
   ]
 }
