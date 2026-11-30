@@ -45,6 +45,8 @@ case "$RUNTIME" in auto|runsc|kata|runc) ;; *) die "--runtime: auto, runsc, kata
 
 # ---- 0. preflight -------------------------------------------------------------
 [ "$(id -u)" = 0 ] || die "run as root (sudo)"
+[[ $SOURCE =~ ^https://[A-Za-z0-9._/-]+$ ]] || die "--source must be an https git URL"
+[[ $REF =~ ^[A-Za-z0-9._/][A-Za-z0-9._/-]*$ ]] || die "--ref: letters, digits, . _ / - only"
 [ -r /etc/os-release ] || die "no /etc/os-release"
 . /etc/os-release
 case "$ID:${VERSION_ID:-}" in

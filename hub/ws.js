@@ -5,7 +5,8 @@ const crypto = require('crypto');
 const { EventEmitter } = require('events');
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-const MAX_MESSAGE = 32 * 1024 * 1024;
+const MAX_MESSAGE = 4 * 1024 * 1024; // stream chunks are ≤64 KiB (base64 ~88 KiB); setup logs are lines
+const MAX_FRAGMENTS = 1024;
 
 function accept(req, socket, head) {
   const key = req.headers['sec-websocket-key'];
@@ -40,7 +41,9 @@ class Socket extends EventEmitter {
     this.emit('close');
   }
   _onData(d) {
+    if (!this.open) return;
     this.buf = this.buf.length ? Buffer.concat([this.buf, d]) : d;
+    if (this.buf.length > MAX_MESSAGE + 14) return this.close(1009);
     for (;;) {
       const b = this.buf;
       if (b.length < 2) return;
@@ -58,6 +61,7 @@ class Socket extends EventEmitter {
       }
       if (len > MAX_MESSAGE) return this.close(1009);
       if (!masked) return this.close(1002); // clients must mask
+      if (op >= 0x8 && (len > 125 || !fin)) return this.close(1002); // control frames are short and unfragmented
       if (b.length < off + 4 + len) return;
       const mask = b.subarray(off, off + 4);
       const payload = Buffer.from(b.subarray(off + 4, off + 4 + len));
@@ -69,19 +73,23 @@ class Socket extends EventEmitter {
   }
   _frame(fin, op, payload) {
     if (op === 0x8) { this.close(); return; }
+    if (op !== 0x0 && op !== 0x1 && op !== 0x2 && op !== 0x9 && op !== 0xA) { this.close(1002); return; }
     if (op === 0x9) { this._send(0xA, payload); return; }
     if (op === 0xA) { this.emit('pong'); return; }
     if (op === 0x1 || op === 0x2) {
       if (fin) { this.emit('message', op === 0x1 ? payload.toString('utf8') : payload); return; }
-      this.fragOp = op; this.frags = [payload]; return;
+      this.fragOp = op; this.frags = [payload]; this.fragBytes = payload.length; return;
     }
     if (op === 0x0) {
+      if (!this.fragOp) return this.close(1002);
       this.frags.push(payload);
-      if (this.frags.reduce((n, p) => n + p.length, 0) > MAX_MESSAGE) return this.close(1009);
+      this.fragBytes += payload.length;
+      if (this.fragBytes > MAX_MESSAGE || this.frags.length > MAX_FRAGMENTS) return this.close(1009);
       if (fin) {
         const all = Buffer.concat(this.frags);
-        this.frags = [];
-        this.emit('message', this.fragOp === 0x1 ? all.toString('utf8') : all);
+        const op0 = this.fragOp;
+        this.frags = []; this.fragOp = 0; this.fragBytes = 0;
+        this.emit('message', op0 === 0x1 ? all.toString('utf8') : all);
       }
     }
   }

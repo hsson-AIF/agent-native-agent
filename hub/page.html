@@ -124,7 +124,7 @@ $('mCreate').onclick = async () => {
     const url = `${location.origin}/machine/join.sh?token=${r.token}`;
     const viaPc = `curl -fsSL '${url}' | ssh <machine> sudo bash`;
     const onMachine = `curl -fsSL '${url}' | sudo bash`;
-    $('joinOut').innerHTML = `<p class="small">Valid for 24 hours, once. Setup starts by itself when the machine connects.</p>
+    $('joinOut').innerHTML = `<p class="small">Valid for 1 hour and can be used once (the script carries the Hub connection key). Setup starts by itself when the machine connects.</p>
       <p class="small"><b>From your PC</b> (it reaches this Hub page and the machine over SSH; replace &lt;machine&gt;):</p><pre>${esc(viaPc)}</pre>
       ${r.tunnel ? `<p class="small muted">The machine reaches the Hub through an SSH tunnel to <code>${esc(state.config.tunnel)}</code> that this script sets up.</p>`
         : `<p class="small"><b>On the machine</b> (if it can open this Hub address):</p><pre>${esc(onMachine)}</pre>`}`;
@@ -237,7 +237,7 @@ $('sandboxes').onclick = async (e) => {
   const name = e.target.closest('[data-s]').dataset.s;
   $('sErr').textContent = '';
   try {
-    if (a === 'open') { const w = window.open('about:blank', '_blank'); const r = await api('GET', `/api/sandboxes/${name}/open`); w.location = r.url; return; }
+    if (a === 'open') { const w = window.open('about:blank', '_blank'); if (w) w.opener = null; const r = await api('GET', `/api/sandboxes/${name}/open`); if (w) w.location = r.url; else location.href = r.url; return; }
     if (a === 'logs') { const el = $('sLogs'); el.classList.remove('hidden'); el.textContent = `${name}\n` + await api('GET', `/api/sandboxes/${name}/logs`); return; }
     let purge = false;
     if (a === 'delete') {

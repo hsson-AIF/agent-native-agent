@@ -73,18 +73,25 @@ if [ -n "$TUNNEL" ]; then
   printf '%s\n' "${ANA_JOIN_TUNNEL_KEY:?}" | sed '/^$/d' > "$CONF/tunnel.key"
   printf '%s' "${ANA_JOIN_TUNNEL_KNOWN_HOSTS:-}" > "$CONF/tunnel_known_hosts"
   umask 022
-  if [ -s "$CONF/tunnel_known_hosts" ]; then strict=yes; else strict=accept-new; fi
+  install -d -m 0755 "$PREFIX/agent"
+  printf '%s\n' "${ANA_JOIN_TUNNEL_JS:?}" > "$PREFIX/agent/tunnel.js"
+  cat > "$CONF/tunnel.env" <<ENV
+TUNNEL_USER=$T_USER
+TUNNEL_HOST=$T_HOST
+TUNNEL_PORT=$T_PORT
+LOCAL_PORT=$HUB_PORT
+TUNNEL_KEY=$CONF/tunnel.key
+KNOWN_HOSTS=$CONF/tunnel_known_hosts
+ENV
   cat > /etc/systemd/system/ana-machine-tunnel.service <<UNIT
 [Unit]
-Description=ANA machine — SSH tunnel to the Hub
+Description=ANA machine — connection to the Hub over SSH (forced command, no port forwarding)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=/usr/bin/ssh -N -i $CONF/tunnel.key -o IdentitiesOnly=yes -o BatchMode=yes \\
-  -o StrictHostKeyChecking=$strict -o UserKnownHostsFile=$CONF/tunnel_known_hosts \\
-  -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 \\
-  -L 127.0.0.1:$HUB_PORT:127.0.0.1:$HUB_PORT -p $T_PORT $T_USER@$T_HOST
+EnvironmentFile=$CONF/tunnel.env
+ExecStart=$NODE $PREFIX/agent/tunnel.js
 Restart=always
 RestartSec=5
 
@@ -103,6 +110,7 @@ curl -fsS "$HUB/api/health" >/dev/null || die "the Hub is not reachable at $HUB"
 # ---- agent + machine key + registration -------------------------------------------
 install -d -m 0755 "$PREFIX/agent"
 curl -fsSL "$HUB/machine/agent.js" -o "$PREFIX/agent/agent.js.new"
+echo "${ANA_JOIN_AGENT_SHA256:?}  $PREFIX/agent/agent.js.new" | sha256sum -c --quiet - || die "agent download checksum mismatch"
 mv "$PREFIX/agent/agent.js.new" "$PREFIX/agent/agent.js"
 
 if [ ! -s "$CONF/machine.key" ]; then
@@ -122,9 +130,9 @@ id=$(TOKEN="$TOKEN" KEY="$CONF/machine.key" HUB="$HUB" "$NODE" -e '
     .then(async (r) => { const b = await r.json(); if (!r.ok) throw new Error(b.error || r.status); process.stdout.write(b.id); })
     .catch((e) => { console.error(String(e.message || e)); process.exit(1); });') || die "registration failed"
 
-umask 077
-printf '{"hub": "%s", "id": "%s"}\n' "$HUB" "$id" > "$CONF/agent.json"
-umask 022
+# agent.json pins the Hub's identity key: the agent refuses a Hub that cannot prove it.
+(umask 077; HUB="$HUB" ID="$id" HUB_KEY="${ANA_JOIN_HUB_KEY:?}" "$NODE" -e '
+  process.stdout.write(JSON.stringify({ hub: process.env.HUB, id: process.env.ID, hubKey: process.env.HUB_KEY }, null, 1) + "\n");' > "$CONF/agent.json")
 
 cat > /etc/systemd/system/ana-machine.service <<UNIT
 [Unit]

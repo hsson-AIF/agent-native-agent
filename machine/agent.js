@@ -16,6 +16,10 @@ const PREFIX = process.env.ANA_MACHINE_PREFIX || '/opt/ana-machine';
 const conf = JSON.parse(fs.readFileSync(path.join(CONF_DIR, 'agent.json'), 'utf8'));
 const key = crypto.createPrivateKey(fs.readFileSync(path.join(CONF_DIR, 'machine.key')));
 const HUB = conf.hub.replace(/\/+$/, '');
+// The Hub's identity key, pinned at join time. Nothing the link carries is acted on until the Hub
+// has signed this connection's nonce with it.
+const HUB_KEY = crypto.createPublicKey(conf.hubKey);
+const sha256 = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const AGENT_SHA = crypto.createHash('sha256').update(fs.readFileSync(__filename)).digest('hex').slice(0, 16);
 const NAME_RE = /^[a-z][a-z0-9-]{0,40}-ana$/;
 const LOG_DIR = process.env.ANA_MACHINE_LOGS || '/var/log/ana-machine';
@@ -46,14 +50,17 @@ function sendOrKeep(msg) {
 
 function connect() {
   const ts = Date.now();
-  const sig = crypto.sign(null, Buffer.from(`ana-connect:${conf.id}:${ts}`), key).toString('base64url');
-  const url = `${HUB.replace(/^http/, 'ws')}/connect?id=${encodeURIComponent(conf.id)}&ts=${ts}&sig=${sig}`;
+  const nonce = crypto.randomBytes(18).toString('base64url');
+  const sig = crypto.sign(null, Buffer.from(`ana-connect:${conf.id}:${ts}:${nonce}`), key).toString('base64url');
+  const url = `${HUB.replace(/^http/, 'ws')}/connect?id=${encodeURIComponent(conf.id)}&ts=${ts}&nonce=${nonce}&sig=${sig}`;
   let sock;
   try { sock = new WebSocket(url); } catch (e) { log('connect failed', e.message); return retry(); }
   ws = sock;
-  sock.onopen = async () => {
+  let verified = false;
+  const proofTimer = setTimeout(() => { if (!verified) { log('the Hub did not prove its identity — closing'); sock.close(); } }, 15e3);
+  sock.onopen = () => log('connected to', HUB, '— waiting for the Hub to prove its identity');
+  const greet = async () => {
     backoff = 2000;
-    log('connected to', HUB);
     send({ method: 'hello', params: { version: VERSION, agentSha: AGENT_SHA, hostname: os.hostname(),
       os: osName(), arch: process.arch, facts: await facts(), ensure } });
     while (outbox.length && sock.readyState === 1) sock.send(JSON.stringify(outbox.shift()));
@@ -61,9 +68,19 @@ function connect() {
   };
   sock.onmessage = (ev) => {
     let msg; try { msg = JSON.parse(typeof ev.data === 'string' ? ev.data : Buffer.from(ev.data).toString()); } catch { return; }
+    if (!verified) {
+      let ok = false;
+      try { ok = msg.method === 'hub.hello' && crypto.verify(null, Buffer.from(`ana-hub:${conf.id}:${nonce}`), HUB_KEY, Buffer.from(String(msg.params.sig), 'base64url')); } catch {}
+      if (!ok) { log('the Hub failed the identity check — closing'); sock.close(); return; }
+      verified = true; clearTimeout(proofTimer);
+      log('Hub identity verified');
+      greet().catch((e) => log('hello failed', e.message));
+      return;
+    }
     handle(msg).catch((e) => log('handler error', e));
   };
   sock.onclose = () => {
+    clearTimeout(proofTimer);
     if (ws === sock) { ws = null; closeAllStreams(); retry(); }
   };
   sock.onerror = () => {};
@@ -89,6 +106,8 @@ async function handle(msg) {
       case 'stream.data': { const st = streams.get(p.sid); if (st) st.req.write(Buffer.from(p.b64 || '', 'base64')); return; }
       case 'stream.end': { const st = streams.get(p.sid); if (st) st.req.end(); return; }
       case 'stream.close': { const st = streams.get(p.sid); if (st) { streams.delete(p.sid); st.req.destroy(); } return; }
+      case 'stream.pause': { const st = streams.get(p.sid); if (st && st.res) st.res.pause(); return; }
+      case 'stream.resume': { const st = streams.get(p.sid); if (st && st.res) st.res.resume(); return; }
       default: if (msg.id) fail(new Error(`unknown method ${msg.method}`));
     }
   } catch (e) { fail(e); }
@@ -103,9 +122,11 @@ async function runEnsure(p) {
   let code = 1, error = null;
   try {
     const script = path.join(PREFIX, 'install.sh');
-    const r = await fetch(HUB + (p.script || '/machine/install.sh'));
+    const r = await fetch(HUB + '/machine/install.sh');
     if (!r.ok) throw new Error(`could not download the setup script (${r.status})`);
-    fs.writeFileSync(script, Buffer.from(await r.arrayBuffer()), { mode: 0o700 });
+    const body = Buffer.from(await r.arrayBuffer());
+    if (!/^[0-9a-f]{64}$/.test(String(p.sha256)) || sha256(body) !== p.sha256) throw new Error('setup script checksum mismatch — not running it');
+    fs.writeFileSync(script, body, { mode: 0o700 });
     const a = p.args || {};
     const args = [script, '--runtime', String(a.runtime || 'auto'), '--source', String(a.source || ''), '--ref', String(a.ref || ''), '--hub', HUB];
     if (a.allowDockerRestart) args.push('--allow-docker-restart');
@@ -140,8 +161,8 @@ async function updateAgent(p) {
   const r = await fetch(HUB + '/machine/agent.js');
   if (!r.ok) return log('agent update download failed', r.status);
   const body = Buffer.from(await r.arrayBuffer());
-  const sha = crypto.createHash('sha256').update(body).digest('hex').slice(0, 16);
-  if (p.sha && sha !== p.sha) return log('agent update checksum mismatch');
+  if (!/^[0-9a-f]{64}$/.test(String(p.sha256)) || sha256(body) !== p.sha256) return log('agent update checksum mismatch — keeping the current agent');
+  const sha = p.sha256.slice(0, 16);
   fs.writeFileSync(__filename + '.new', body, { mode: 0o644 });
   fs.renameSync(__filename + '.new', __filename);
   log('agent updated to', sha, '— restarting');
@@ -218,6 +239,10 @@ async function sandboxLogs(p) {
 // ---- dashboard streams (Hub ↔ sandbox HTTP) -----------------------------------------
 const streams = new Map();
 function streamOpen(p) {
+  try { streamOpenInner(p); }
+  catch (e) { streams.delete(String(p.sid || '')); send({ method: 'stream.error', params: { sid: String(p.sid || ''), message: e.message } }); }
+}
+function streamOpenInner(p) {
   const sid = String(p.sid || '');
   const fail = (message) => send({ method: 'stream.error', params: { sid, message } });
   const sb = sandboxes.get(p.name);
@@ -225,6 +250,7 @@ function streamOpen(p) {
   const req = http.request({ host: '127.0.0.1', port: sb.port, method: p.method, path: p.path, headers: p.headers || {} });
   streams.set(sid, { req });
   req.on('response', (res) => {
+    const st = streams.get(sid); if (st) st.res = res;
     send({ method: 'stream.head', params: { sid, status: res.statusCode, headers: res.headers } });
     res.on('data', (d) => {
       send({ method: 'stream.data', params: { sid, b64: d.toString('base64') } });

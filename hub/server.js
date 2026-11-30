@@ -13,22 +13,31 @@ const wsServer = require('./ws');
 const ROOT = path.resolve(__dirname, '..');
 const env = process.env;
 const PORT = Number(env.HUB_PORT || 8790);
+// Listen on a Unix socket (0600 in a 0700 dir) instead of TCP — other local users can then neither
+// reach nor squat the Hub. Admins and tunnels connect to the socket.
+const SOCKET = env.HUB_SOCKET || '';
+const MACHINE_PORT = Number(env.HUB_MACHINE_PORT || PORT); // local port the tunnel opens on machines
 const BIND = env.HUB_BIND || '127.0.0.1';
 const DATA = path.resolve(env.HUB_DATA_DIR || path.join(os.homedir(), '.ana-hub'));
 const SANDBOX_DOMAIN = (env.HUB_SANDBOX_DOMAIN || 'localhost').toLowerCase();
 const ANA_SOURCE = env.HUB_ANA_SOURCE || 'https://github.com/hsson-AIF/agent-native-agent.git';
 const ANA_REF = env.HUB_ANA_REF || gitHead();
+if (!/^[0-9a-f]{40}$/.test(ANA_REF)) {
+  // Machines build their sandbox image from this ref as root: pin a commit, never a branch.
+  console.error(`[hub] HUB_ANA_REF must be a full commit sha (got ${JSON.stringify(ANA_REF)})`);
+  process.exit(1);
+}
 const TUNNEL = parseTunnel(env.HUB_TUNNEL || '');
 const TUNNEL_KEY = env.HUB_TUNNEL_KEY || path.join(DATA, 'tunnel', 'id_ed25519');
 const TUNNEL_KNOWN_HOSTS = env.HUB_TUNNEL_KNOWN_HOSTS || path.join(DATA, 'tunnel', 'known_hosts');
-const TOKEN_TTL_MS = 24 * 3600e3;
+const TOKEN_TTL_MS = 3600e3; // the join script carries the tunnel key: keep tokens short-lived
 const SBX_PORTS = [18800, 18999];
 const NAME_RE = /^[a-z][a-z0-9-]{0,40}-ana$/;
 const MACHINE_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,40}$/;
 
 function gitHead() {
   try { return execFileSync('git', ['-C', ROOT, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(); }
-  catch { return 'feat/sandboxed-agent-runners'; }
+  catch { return ''; }
 }
 function parseTunnel(s) {
   const m = /^([a-zA-Z0-9._-]+)@([a-zA-Z0-9.-]+)(?::(\d+))?$/.exec(s.trim());
@@ -44,7 +53,8 @@ const STATE_FILE = path.join(DATA, 'state.json');
 const S = (() => {
   try { return JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')); } catch { return {}; }
 })();
-S.machines ||= {}; S.tokens ||= {}; S.sandboxes ||= {}; S.audit ||= [];
+const dict = (o) => Object.assign(Object.create(null), o || {}); // no __proto__ tricks via ids
+S.machines = dict(S.machines); S.tokens = dict(S.tokens); S.sandboxes = dict(S.sandboxes); S.audit ||= [];
 for (const m of Object.values(S.machines)) m.online = false;
 for (const s of Object.values(S.sandboxes)) s.busy = null;
 let saveTimer = null;
@@ -71,6 +81,17 @@ catch {
   fs.writeFileSync(ADMIN_FILE, adminToken + '\n', { mode: 0o600 });
   console.log(`[hub] admin token written to ${ADMIN_FILE}`);
 }
+// Hub identity key: machines pin its public half at join time and refuse a Hub that cannot sign
+// their per-connection nonce (so a squatted port or a fake Hub cannot drive a root agent).
+const HUB_KEY_FILE = path.join(DATA, 'hub-key.pem');
+let hubKey;
+try { hubKey = crypto.createPrivateKey(fs.readFileSync(HUB_KEY_FILE)); }
+catch {
+  hubKey = crypto.generateKeyPairSync('ed25519').privateKey;
+  fs.writeFileSync(HUB_KEY_FILE, hubKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+}
+const HUB_PUB = crypto.createPublicKey(hubKey).export({ type: 'spki', format: 'pem' });
+const fileSha = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
 const adminSessions = new Map(); // cookie value -> expiry
 const sbxTickets = new Map();    // one-time ticket -> {name, exp}
 const sbxSessions = new Map();   // cookie value -> {name, exp}
@@ -113,10 +134,13 @@ function joinScript(token, t, hubUrlForMachine) {
     `ANA_JOIN_HUB=${shq(hubUrlForMachine)}`,
     `ANA_JOIN_TOKEN=${shq(token)}`,
     `ANA_JOIN_NAME=${shq(t.name)}`,
+    `ANA_JOIN_HUB_KEY=${shq(HUB_PUB)}`,
+    `ANA_JOIN_AGENT_SHA256=${fileSha(path.join(MACHINE_DIR, 'agent.js'))}`,
   ];
   if (TUNNEL) {
     lines.push(`ANA_JOIN_TUNNEL=${shq(`${TUNNEL.user}@${TUNNEL.host}:${TUNNEL.port}`)}`);
-    lines.push(`ANA_JOIN_TUNNEL_HUBPORT=${PORT}`);
+    lines.push(`ANA_JOIN_TUNNEL_HUBPORT=${MACHINE_PORT}`);
+    lines.push(`ANA_JOIN_TUNNEL_JS=${shq(fs.readFileSync(path.join(MACHINE_DIR, 'tunnel.js'), 'utf8'))}`);
     lines.push(`ANA_JOIN_TUNNEL_KEY=${shq(fs.readFileSync(TUNNEL_KEY, 'utf8'))}`);
     let kh = '';
     try { kh = fs.readFileSync(TUNNEL_KNOWN_HOSTS, 'utf8'); } catch {}
@@ -146,10 +170,11 @@ function onUpgrade(req, socket, head) {
   const id = u.searchParams.get('id') || '';
   const ts = Number(u.searchParams.get('ts'));
   const sig = u.searchParams.get('sig') || '';
+  const nonce = u.searchParams.get('nonce') || '';
   const m = S.machines[id];
   let ok = false;
-  if (m && m.status !== 'removed' && Math.abs(now() - ts) < 120e3 && ts > (m.lastTs || 0)) {
-    try { ok = crypto.verify(null, Buffer.from(`ana-connect:${id}:${ts}`), m.pubkey, Buffer.from(sig, 'base64url')); } catch {}
+  if (m && m.status !== 'removed' && /^[A-Za-z0-9_-]{16,64}$/.test(nonce) && Math.abs(now() - ts) < 120e3 && ts > (m.lastTs || 0)) {
+    try { ok = crypto.verify(null, Buffer.from(`ana-connect:${id}:${ts}:${nonce}`), m.pubkey, Buffer.from(sig, 'base64url')); } catch {}
   }
   if (!ok) return socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
   m.lastTs = ts;
@@ -159,6 +184,7 @@ function onUpgrade(req, socket, head) {
   if (old) old.ws.close(4000);
   const conn = { id, ws, pending: new Map(), streams: new Map(), lastMsg: now() };
   conns.set(id, conn);
+  ws.send(JSON.stringify({ method: 'hub.hello', params: { sig: crypto.sign(null, Buffer.from(`ana-hub:${id}:${nonce}`), hubKey).toString('base64url') } }));
   m.online = true; m.lastSeen = now();
   save();
   ws.on('message', (txt) => {
@@ -186,12 +212,16 @@ function onAgentMessage(conn, m, msg) {
   const p = msg.params || {};
   switch (msg.method) {
     case 'hello': {
-      Object.assign(m, { agent: { version: p.version, sha: p.agentSha }, hostname: p.hostname, os: p.os, arch: p.arch });
-      if (p.facts) m.facts = p.facts;
-      if (p.agentSha && agentSha() && p.agentSha !== agentSha()) {
-        send(conn, { method: 'machine.update_agent', params: { sha: agentSha() } });
-        save(); return;
-      }
+      Object.assign(m, { agent: { version: str(p.version, 20), sha: str(p.agentSha, 16) }, hostname: str(p.hostname, 80), os: str(p.os, 80), arch: str(p.arch, 16) });
+      if (p.facts) m.facts = cleanFacts(p.facts);
+      if (p.agentSha && p.agentSha !== agentSha()) {
+        m.agentUpdates = (m.agentUpdates || 0) + 1;
+        if (m.agentUpdates <= 2) {
+          send(conn, { method: 'machine.update_agent', params: { sha256: fileSha(path.join(MACHINE_DIR, 'agent.js')) } });
+          save(); return;
+        }
+        m.warning = 'agent update failed — check the agent log on the machine (journalctl -u ana-machine)';
+      } else { m.agentUpdates = 0; if (m.warning && m.warning.startsWith('agent update')) m.warning = null; }
       // An ensure that was running when the link dropped: take its result, or mark it interrupted.
       if (m.status === 'provisioning' && m.setup && m.setup.ok == null) {
         const e = p.ensure;
@@ -204,25 +234,40 @@ function onAgentMessage(conn, m, msg) {
     }
     case 'machine.log': {
       if (!m.setup || p.run !== m.setup.run) return;
-      fs.appendFileSync(logFile(m.id), String(p.line || '') + '\n');
-      m.setup.last = String(p.line || '').slice(0, 300);
+      const line = String(p.line || '').slice(0, 4096);
+      m.setup.bytes = (m.setup.bytes || 0) + line.length + 1;
+      if (m.setup.bytes <= LOG_CAP) fs.appendFileSync(logFile(m.id), line + '\n');
+      else if (!m.setup.capped) { m.setup.capped = true; fs.appendFileSync(logFile(m.id), '# log truncated (over 5 MB)\n'); }
+      m.setup.last = line.slice(0, 300);
       m.setup.lines = (m.setup.lines || 0) + 1;
       changed(); return;
     }
     case 'machine.ensured': finishEnsure(m, p); save(); return;
-    case 'machine.stats': m.stats = p; m.lastSeen = now(); changed(); return;
-    case 'sandbox.status': onSandboxStatus(m, p.list || []); return;
+    case 'machine.stats': m.stats = cleanStats(p); m.lastSeen = now(); changed(); return;
+    case 'sandbox.status': onSandboxStatus(m, Array.isArray(p.list) ? p.list.slice(0, 500) : []); return;
     case 'stream.head': {
       const st = conn.streams.get(p.sid); if (!st || st.res.headersSent) return;
       const headers = {};
-      for (const [k, v] of Object.entries(p.headers || {})) if (!HOP.has(k.toLowerCase())) headers[k] = v;
+      for (const [k, v] of Object.entries(p.headers || {})) {
+        const lk = k.toLowerCase();
+        if (HOP.has(lk)) continue;
+        if (lk === 'set-cookie') { const keep = [].concat(v).filter((c) => !/^\s*ana_hub/i.test(String(c))); if (keep.length) headers[k] = keep; continue; }
+        headers[k] = v;
+      }
+      clearTimeout(st.headTimer);
       st.res.writeHead(p.status || 502, headers);
       if (typeof st.res.flushHeaders === 'function') st.res.flushHeaders();
       return;
     }
     case 'stream.data': {
       const st = conn.streams.get(p.sid); if (!st) return;
-      st.res.write(Buffer.from(p.b64 || '', 'base64'));
+      // Backpressure: a browser that stops reading must not make the Hub buffer without limit.
+      if (!st.res.write(Buffer.from(p.b64 || '', 'base64')) && !st.paused) {
+        st.paused = true;
+        send(conn, { method: 'stream.pause', params: { sid: p.sid } });
+        st.res.once('drain', () => { st.paused = false; send(conn, { method: 'stream.resume', params: { sid: p.sid } }); });
+      }
+      if (st.res.writableLength > 16 << 20) { conn.streams.delete(p.sid); send(conn, { method: 'stream.close', params: { sid: p.sid } }); st.res.destroy(); }
       return;
     }
     case 'stream.end': case 'stream.error': {
@@ -247,7 +292,7 @@ function startEnsure(m, opts) {
   m.setup = { run, startedAt: now(), ok: null, dryRun, ref: ANA_REF, lines: 0, last: '' };
   m.opts = { runtime: opts.runtime || (m.opts && m.opts.runtime) || 'auto', allowDockerRestart: !!opts.allowDockerRestart };
   fs.writeFileSync(logFile(m.id), `# setup ${run} · ref ${ANA_REF} · ${new Date().toISOString()}${dryRun ? ' · dry run' : ''}\n`);
-  send(conn, { method: 'machine.ensure', params: { run, script: '/machine/install.sh',
+  send(conn, { method: 'machine.ensure', params: { run, sha256: fileSha(path.join(MACHINE_DIR, 'install.sh')),
     args: { runtime: m.opts.runtime, source: ANA_SOURCE, ref: ANA_REF, allowDockerRestart: m.opts.allowDockerRestart, dryRun } } });
   audit('machine.ensure', { machine: m.name, run, dryRun });
   save();
@@ -264,20 +309,20 @@ function finishEnsure(m, p) {
 
 const lastApply = new Map();
 function onSandboxStatus(m, list) {
-  const seen = new Map(list.map((x) => [x.name, x]));
+  const seen = new Map(list.filter((x) => x && typeof x === 'object').map((x) => [String(x.name), x]));
   for (const s of Object.values(S.sandboxes)) {
     if (s.machine !== m.id) continue;
     const x = seen.get(s.name);
-    s.state = x ? x.state : 'missing';
-    s.health = x ? x.health : null;
-    s.statusText = x ? x.status : null;
+    s.state = x ? str(x.state, 20) : 'missing';
+    s.health = x ? str(x.health, 20) : null;
+    s.statusText = x ? str(x.status, 80) : null;
     if (!x && s.desired === 'running' && !s.busy && (m.status === 'ready' || m.status === 'cordoned')
       && now() - (lastApply.get(s.name) || 0) > 60e3) {
       lastApply.set(s.name, now());
       applySandbox(s).catch(() => {});
     }
   }
-  m.unmanaged = list.filter((x) => !S.sandboxes[x.name]).map((x) => x.name);
+  m.unmanaged = list.map((x) => String(x && x.name)).filter((n) => NAME_RE.test(n) && !S.sandboxes[n]).slice(0, 50);
   changed();
 }
 async function applySandbox(s) {
@@ -285,6 +330,21 @@ async function applySandbox(s) {
   try { await call(s.machine, 'sandbox.apply', { name: s.name, port: s.port }, 5 * 60e3); s.error = null; }
   catch (e) { s.error = e.message; throw e; }
   finally { s.busy = null; save(); }
+}
+
+function str(v, n) { return v == null ? null : String(v).slice(0, n); }
+const LOG_CAP = 5 << 20;
+function cleanFacts(f) {
+  const num = (x) => (Number.isFinite(Number(x)) ? Number(x) : null);
+  const disk = f && f.disk ? { totalGiB: num(f.disk.totalGiB), freeGiB: num(f.disk.freeGiB) } : null;
+  return { cpus: num(f.cpus), memGiB: num(f.memGiB), disk, docker: str(f.docker, 40), runtime: str(f.runtime, 20),
+    runtimes: Array.isArray(f.runtimes) ? f.runtimes.slice(0, 10).map((x) => str(x, 40)) : [], imageRev: str(f.imageRev, 40), hostGuard: !!f.hostGuard };
+}
+function cleanStats(p) {
+  const num = (x) => (Number.isFinite(Number(x)) ? Number(x) : null);
+  return { at: num(p.at), load: Array.isArray(p.load) ? p.load.slice(0, 3).map(num) : [], cpus: num(p.cpus),
+    memTotalGiB: num(p.memTotalGiB), memAvailGiB: num(p.memAvailGiB),
+    disk: p.disk ? { totalGiB: num(p.disk.totalGiB), freeGiB: num(p.disk.freeGiB) } : null };
 }
 
 // ---- sandbox proxy --------------------------------------------------------------
@@ -316,17 +376,24 @@ function proxySandbox(req, res, s) {
     headers[lk] = v;
   }
   send(conn, { method: 'stream.open', params: { sid, name: s.name, method: req.method, path: req.url, headers } });
-  req.on('data', (c) => send(conn, { method: 'stream.data', params: { sid, b64: c.toString('base64') } }));
+  st.headTimer = setTimeout(() => { if (conn.streams.get(sid) === st) { conn.streams.delete(sid); send(conn, { method: 'stream.close', params: { sid } }); endStream(st, 504, 'sandbox did not answer'); } }, 60e3);
+  req.on('data', (c) => {
+    send(conn, { method: 'stream.data', params: { sid, b64: c.toString('base64') } });
+    if (conn.ws.bufferedAmount > 8 << 20) { req.pause(); const t = setInterval(() => { if (!conn.ws.open || conn.ws.bufferedAmount < 1 << 20) { clearInterval(t); req.resume(); } }, 50); }
+  });
   req.on('end', () => send(conn, { method: 'stream.end', params: { sid } }));
   res.on('close', () => {
+    clearTimeout(st.headTimer);
     if (conn.streams.get(sid) === st) { conn.streams.delete(sid); send(conn, { method: 'stream.close', params: { sid } }); }
     st.done = true;
   });
 }
 
 // ---- HTTP -----------------------------------------------------------------------
+const HUB_HEADERS = { 'cross-origin-opener-policy': 'same-origin', 'x-frame-options': 'DENY',
+  'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'content-security-policy': "frame-ancestors 'none'" };
 function text(res, code, body, type = 'text/plain; charset=utf-8') {
-  res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store' }); res.end(body);
+  res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store', ...HUB_HEADERS }); res.end(body);
 }
 function json(res, code, obj) { text(res, code, JSON.stringify(obj), 'application/json; charset=utf-8'); }
 function readBody(req, cap = 1e6) {
@@ -346,7 +413,8 @@ async function jsonBody(req) {
 function cookies(req) {
   const out = {};
   for (const part of String(req.headers.cookie || '').split(/;\s*/)) {
-    const i = part.indexOf('='); if (i > 0) out[part.slice(0, i)] = decodeURIComponent(part.slice(i + 1));
+    const i = part.indexOf('=');
+    if (i > 0) { try { out[part.slice(0, i)] = decodeURIComponent(part.slice(i + 1)); } catch { /* ignore malformed */ } }
   }
   return out;
 }
@@ -377,7 +445,7 @@ const PAGE = path.join(__dirname, 'page.html');
 const server = http.createServer(async (req, res) => {
   try { await handle(req, res); }
   catch (e) {
-    console.error('[hub]', req.method, req.url, e);
+    console.error('[hub]', req.method, String(req.url).split('?')[0], e);
     if (!res.headersSent) json(res, e.status || 500, { error: e.message });
     else res.end();
   }
@@ -398,8 +466,10 @@ async function handle(req, res) {
       if (!t || t.exp < now() || t.name !== name) return text(res, 403, 'link expired — open the sandbox from the Hub page again');
       const v = rand(24);
       sbxSessions.set(v, { name, exp: now() + 12 * 3600e3 });
-      res.writeHead(302, { location: '/', 'set-cookie': `ana_hub_sbx=${v}; HttpOnly; SameSite=Lax; Path=/; Max-Age=43200` });
-      return res.end();
+      // 200 + same-site navigation (not a 302) so a SameSite=Strict cookie is sent on the next request.
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer',
+        'set-cookie': `ana_hub_sbx=${v}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200` });
+      return res.end('<!doctype html><meta charset="utf-8"><title>Opening…</title><script>location.replace("/")</script><a href="/">Open</a>');
     }
     const sess = sbxSessions.get(cookies(req).ana_hub_sbx || '');
     if (!sess || sess.exp < now() || sess.name !== name) return text(res, 401, 'open this sandbox from the Hub page');
@@ -414,7 +484,12 @@ async function handle(req, res) {
     const token = u.searchParams.get('token') || '';
     const t = S.tokens[sha256(token)];
     if (!t || t.expires < now()) return text(res, 404, 'echo "join token is invalid or expired — make a new one on the Hub page" >&2; exit 1\n');
-    const hubForMachine = TUNNEL ? `http://127.0.0.1:${PORT}` : (env.HUB_PUBLIC_URL || `http://${req.headers.host}`);
+    // One download per token: the script can carry the tunnel key.
+    if (t.fetched) return text(res, 410, 'echo "this join command was already used — make a new one on the Hub page" >&2; exit 1\n');
+    t.fetched = now();
+    audit('machine.join-script', { machine: t.name });
+    save();
+    const hubForMachine = TUNNEL ? `http://127.0.0.1:${MACHINE_PORT}` : env.HUB_PUBLIC_URL;
     return text(res, 200, joinScript(token, t, hubForMachine), 'text/x-shellscript; charset=utf-8');
   }
   if (req.method === 'GET' && p === '/machine/install.sh') return text(res, 200, fs.readFileSync(path.join(MACHINE_DIR, 'install.sh')), 'text/x-shellscript; charset=utf-8');
@@ -437,12 +512,12 @@ async function handle(req, res) {
   }
 
   // ---- Hub page ----
-  const allowedHost = h.name === 'localhost' || h.name === '127.0.0.1' || (env.HUB_HOSTS || '').split(',').includes(h.name);
+  const allowedHost = h.name === 'localhost' || h.name === '127.0.0.1' || h.name === '[::1]' || (env.HUB_HOSTS || '').split(',').includes(h.name);
   if (!allowedHost) return text(res, 421, 'unknown host');
   if (p === '/login' && req.method === 'POST') {
     const raw = await readBody(req, 4096);
     const token = new URLSearchParams(raw).get('token') || '';
-    if (!tokenEq(token, adminToken)) { res.writeHead(303, { location: '/?bad=1' }); return res.end(); }
+    if (!tokenEq(token, adminToken)) { await new Promise((r) => setTimeout(r, 800)); res.writeHead(303, { location: '/?bad=1' }); return res.end(); }
     const v = rand(24);
     adminSessions.set(v, now() + 12 * 3600e3);
     res.writeHead(303, { location: '/', 'set-cookie': `ana_hub=${v}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200` });
@@ -482,6 +557,7 @@ async function api(req, res, p) {
     if (!MACHINE_NAME_RE.test(name)) return json(res, 400, { error: 'name: letters, digits, . _ - (max 41)' });
     if (Object.values(S.machines).some((m) => m.name === name && m.status !== 'removed')) return json(res, 409, { error: 'a machine with this name exists' });
     if (TUNNEL && !fs.existsSync(TUNNEL_KEY)) return json(res, 500, { error: `tunnel key missing at ${TUNNEL_KEY}` });
+    if (!TUNNEL && !env.HUB_PUBLIC_URL) return json(res, 500, { error: 'set HUB_TUNNEL or HUB_PUBLIC_URL so machines can reach the Hub' });
     const token = rand(24);
     S.tokens[sha256(token)] = { name, labels: b.labels || {}, createdAt: now(), expires: now() + TOKEN_TTL_MS };
     audit('machine.join-token', { machine: name });
@@ -620,10 +696,16 @@ setInterval(() => {
   if (dirty) save();
 }, 25e3).unref();
 
-server.listen(PORT, BIND, () => {
-  console.log(`[hub] listening on http://${BIND}:${PORT} · data ${DATA} · ref ${ANA_REF}` +
+function listening() {
+  console.log(`[hub] listening on ${SOCKET ? 'unix:' + SOCKET : `http://${BIND}:${PORT}`} · data ${DATA} · ref ${ANA_REF}` +
     (TUNNEL ? ` · machines join through ssh ${TUNNEL.user}@${TUNNEL.host}:${TUNNEL.port}` : ''));
-});
+}
+if (SOCKET) {
+  if (Buffer.byteLength(SOCKET) > 100) { console.error(`[hub] HUB_SOCKET path is too long for a Unix socket: ${SOCKET}`); process.exit(1); }
+  try { fs.unlinkSync(SOCKET); } catch {}
+  const old = process.umask(0o177);
+  server.listen(SOCKET, () => { process.umask(old); fs.chmodSync(SOCKET, 0o600); listening(); });
+} else server.listen(PORT, BIND, listening);
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => {
   clearTimeout(saveTimer);
   try { fs.writeFileSync(STATE_FILE, JSON.stringify(S, null, 1), { mode: 0o600 }); } catch {}
