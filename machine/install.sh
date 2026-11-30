@@ -153,6 +153,8 @@ install_host_guard() {
 #!/bin/sh
 # Managed by ANA machine/install.sh. Rules for the ana-sbx bridge (br-ana).
 set -e
+# Runs before docker at boot, so make sure DOCKER-USER exists; docker keeps its rules and links it.
+iptables -N DOCKER-USER 2>/dev/null || true
 iptables -N ANA-SBX 2>/dev/null || iptables -F ANA-SBX
 iptables -A ANA-SBX -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
 for n in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 224.0.0.0/4 $ANA_BLOCK_EXTRA; do
@@ -167,9 +169,10 @@ GUARD
   cat > /etc/systemd/system/ana-netguard.service <<'UNIT'
 [Unit]
 Description=ANA sandbox network guard (iptables for br-ana)
-After=docker.service
-Requires=docker.service
+# Before docker: containers with a restart policy come up only after the rules are in place.
+Before=docker.service
 PartOf=docker.service
+After=network-pre.target
 
 [Service]
 Type=oneshot
