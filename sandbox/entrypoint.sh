@@ -25,11 +25,13 @@ if [ ! -f "$DIR/.ana-seeded" ]; then
 fi
 cd "$DIR"
 
-# 2. Agent session <name>-claude. The pane keeps a shell, so the agent can be restarted from it.
+# 2. Agent session <name>-claude. The agent is the pane's own command, not typed into a shell: under gVisor
+# tmux cannot see a pane's foreground process and falls back to the pane's command, so a shell pane always
+# reads as "bash" (ANA then refuses to send). remain-on-exit keeps the pane after the agent exits, so
+# "Restart agent" (respawn-pane -k) starts it again — and nothing is ever typed into a bare shell.
 export TMUX_SESSION=${TMUX_SESSION:-$NAME-claude}
 if ! tmux has-session -t "=$TMUX_SESSION" 2>/dev/null; then
-  tmux new-session -d -s "$TMUX_SESSION" -c "$DIR" -x 200 -y 50
-  tmux send-keys -t "$TMUX_SESSION" "${AGENT_CMD:-ana-agent}" Enter
+  tmux new-session -d -s "$TMUX_SESSION" -c "$DIR" -x 200 -y 50 "${AGENT_CMD:-ana-agent}" \; set-option remain-on-exit on
   echo "[sandbox] started agent in tmux '$TMUX_SESSION'"
 fi
 
