@@ -29,9 +29,21 @@ cd "$DIR"
 # tmux cannot see a pane's foreground process and falls back to the pane's command, so a shell pane always
 # reads as "bash" (ANA then refuses to send). remain-on-exit keeps the pane after the agent exits, so
 # "Restart agent" (respawn-pane -k) starts it again — and nothing is ever typed into a bare shell.
+# The chat reads the conversation from this pane, so two things keep the pane plain conversation:
+#  - Claude Code opens a changed-files panel beside the conversation when the pane is 144+ columns wide;
+#    its text would land in chat messages. Keep it closed at each start (/diff still opens it on demand).
+#  - Keep as much scrollback as the chat looks back over (HISTORY_LINES in channel-core.js), not tmux's 2000.
+node -e '
+  const f = require("os").homedir() + "/.claude.json", fs = require("fs");
+  let c = {}; try { c = JSON.parse(fs.readFileSync(f, "utf8")); } catch (e) { if (e.code !== "ENOENT") process.exit(0); }
+  if (c.diffSidebarOpen === false) process.exit(0);
+  c.diffSidebarOpen = false;
+  fs.writeFileSync(f + ".tmp", JSON.stringify(c, null, 2), { mode: 0o600 }); fs.renameSync(f + ".tmp", f);
+' || echo "[sandbox] could not turn off the diff panel" >&2
 export TMUX_SESSION=${TMUX_SESSION:-$NAME-claude}
 if ! tmux has-session -t "=$TMUX_SESSION" 2>/dev/null; then
-  tmux new-session -d -s "$TMUX_SESSION" -c "$DIR" -x 200 -y 50 "${AGENT_CMD:-ana-agent}" \; set-option remain-on-exit on
+  tmux start-server \; set-option -g history-limit 10000 \
+    \; new-session -d -s "$TMUX_SESSION" -c "$DIR" -x 200 -y 50 "${AGENT_CMD:-ana-agent}" \; set-option remain-on-exit on
   echo "[sandbox] started agent in tmux '$TMUX_SESSION'"
 fi
 
