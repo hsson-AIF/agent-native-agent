@@ -33,6 +33,10 @@ cd "$DIR"
 #  - Claude Code opens a changed-files panel beside the conversation when the pane is 144+ columns wide;
 #    its text would land in chat messages. Keep it closed at each start (/diff still opens it on demand).
 #  - Keep as much scrollback as the chat looks back over (HISTORY_LINES in channel-core.js), not tmux's 2000.
+#  - Use Claude Code's classic renderer. On a fresh install it picks the fullscreen one, which redraws inside
+#    the 50 visible rows and leaves no scrollback; a long turn then pushes the chat's last message off the pane,
+#    the chat loses its place and drops what came between. The variable reaches the agent through tmux's
+#    environment, so "Restart agent" keeps it too.
 node -e '
   const f = require("os").homedir() + "/.claude.json", fs = require("fs");
   let c = {}; try { c = JSON.parse(fs.readFileSync(f, "utf8")); } catch (e) { if (e.code !== "ENOENT") process.exit(0); }
@@ -40,6 +44,7 @@ node -e '
   c.diffSidebarOpen = false;
   fs.writeFileSync(f + ".tmp", JSON.stringify(c, null, 2), { mode: 0o600 }); fs.renameSync(f + ".tmp", f);
 ' || echo "[sandbox] could not turn off the diff panel" >&2
+export CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1
 export TMUX_SESSION=${TMUX_SESSION:-$NAME-claude}
 if ! tmux has-session -t "=$TMUX_SESSION" 2>/dev/null; then
   tmux start-server \; set-option -g history-limit 10000 \
