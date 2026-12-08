@@ -80,7 +80,7 @@ if (env.ANA_TEST) {
   const api = createDashboardApi(core, apiOpts);
   api.bootstrap(ch.feed);
   module.exports = {
-    parseTranscript: core.parseTranscript, stripBottomUI: core.stripBottomUI, displayWidth: core.displayWidth,
+    parseTranscript: core.parseTranscript, stripSidePanel: core.stripSidePanel, stripBottomUI: core.stripBottomUI, displayWidth: core.displayWidth,
     extractDraft: core.extractDraft, detectBusy: core.detectBusy, inputBoxReady: core.inputBoxReady, dialogOpen: core.dialogOpen, parseDialog: core.parseDialog,
     norm: core.norm, strip: core.strip, csrfOk: core.csrfOk,
     same: ch.same, sameOrGrown: ch.sameOrGrown, anchorIndex: ch.anchorIndex, matchesRunInFeed: ch.matchesRunInFeed,

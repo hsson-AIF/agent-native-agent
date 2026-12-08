@@ -265,6 +265,28 @@ t('R4 stripBottomUI: 입력 박스·상태 영역 제거, 본문 보존 (CR-4c/M
   assert.deepEqual(m.map((x) => [x.role, x.text]), [['assistant', '응답 본문']]);
 });
 
+t('R12 stripSidePanel: 오른쪽 diff 패널(│…)을 열 기준으로 잘라 내고, 표는 남긴다', () => {
+  const pad = (l, w = 110) => l + ' '.repeat(Math.max(0, w - srv.displayWidth(l)));
+  const panel = ['─'.repeat(40), 'New file not yet staged.', 'Run `git add :/app.html` to see line counts.', '', '─'.repeat(40), 'app.html (untracked)', '─'.repeat(40), 'dashboard-api.js   +214', '', ''];
+  const left = ['❯ 사진 위치가 왜 안 나와?', '', '⏺ 이 사진에는 위치 숫자가 없어요. 대신 지워진 흔적을 찾았어요.', '', '  - 휴대폰은 다른 곳에서 위치를 읽어요.', '', '⏺ Read app.html (131 lines)', '  ⎿  Allowed by auto mode classifier', '', ''];
+  const cap = left.map((l, i) => pad(l) + '│' + panel[i]).join('\n');
+  const sp = srv.stripSidePanel(cap);
+  assert.equal(sp.col, 110);
+  assert.ok(!sp.text.includes('│'));
+  const m = srv.parseTranscript(sp.text, sp.col);
+  assert.deepEqual(m.map((x) => [x.role, x.text]), [
+    ['user', '사진 위치가 왜 안 나와?'],
+    ['assistant', '이 사진에는 위치 숫자가 없어요. 대신 지워진 흔적을 찾았어요.\n\n- 휴대폰은 다른 곳에서 위치를 읽어요.'],
+    ['tool', 'Read app.html (131 lines)'],
+    ['toolresult', 'Allowed by auto mode classifier'],
+  ]);
+  // 패널이 없으면 그대로: 본문 표(│ 테두리, ┼ 구분선)는 건드리지 않는다
+  const table = ['⏺ 결과', '', ...Array.from({ length: 10 }, (_, i) => '  │ ' + pad('항목 ' + i, 60) + '│ ' + pad('값', 20) + '│'), '  ├' + '─'.repeat(61) + '┼' + '─'.repeat(21) + '┤'].join('\n');
+  const st = srv.stripSidePanel(table);
+  assert.equal(st.col, -1);
+  assert.equal(st.text, table);
+});
+
 t('R5 detectBusy: 본문의 "esc to interrupt"에 고착되지 않음 (CR-5)', () => {
   assert.equal(srv.detectBusy('❯ why does it show esc to interrupt?\n\n⏺ 설명...'), false);
   assert.equal(srv.detectBusy('⏺ 응답\n✳ Working… (5s · esc to interrupt)'), true);

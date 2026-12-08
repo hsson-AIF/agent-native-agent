@@ -48,6 +48,31 @@ function displayWidth(s) {
   return w;
 }
 
+// Claude Code(2.1.29x)는 폭 144칸 이상이면 바뀐 파일 패널(diff sidebar)을 대화 오른쪽에 자동으로 연다.
+// 캡처 줄마다 '대화 … │패널 글자'가 붙어 메시지에 섞이고, 패널이 바뀔 때마다 줄이 달라져 앵커를 잃는다.
+// 패널 열 = 표시 폭 기준으로 같은 칸에 '│'가 여러 줄(8+) 서 있고, 그중 한 줄 이상이 '│────…'(패널 구분선)인 열.
+// 표 테두리는 구분선에 ┼·├를 쓰므로 '│' 뒤 ─ 20개 조건으로 걸러진다. 그 열부터 오른쪽을 잘라 낸다.
+// → {text, col}: col은 패널 열(없으면 -1). 대화는 그 폭에서 줄바꿈되므로 parseTranscript의 width로 쓴다.
+function stripSidePanel(text) {
+  const lines = text.split('\n');
+  const colsOf = (l) => { const out = []; let w = 0; for (const ch of l) { if (ch === '│') out.push(w); w += displayWidth(ch); } return out; };
+  const count = new Map(), rule = new Set();
+  const cut = (l, col) => { let w = 0, i = 0; for (const ch of l) { if (w === col) return ch === '│' ? l.slice(0, i) : null; w += displayWidth(ch); i += ch.length; if (w > col) return null; } return null; };
+  for (const l of lines) {
+    if (!l.includes('│')) continue;
+    for (const c of colsOf(l)) {
+      if (c < 40) continue;
+      count.set(c, (count.get(c) || 0) + 1);
+      const rest = cut(l, c) == null ? '' : l.slice(cut(l, c).length + 1);
+      if (/^─{20,}\s*$/.test(rest)) rule.add(c);
+    }
+  }
+  let col = -1, best = 0;
+  for (const c of rule) if ((count.get(c) || 0) >= 8 && count.get(c) > best) { best = count.get(c); col = c; }
+  if (col < 0) return { text, col };
+  return { text: lines.map((l) => { const head = cut(l, col); return head == null ? l : head.replace(/\s+$/, ''); }).join('\n'), col };
+}
+
 // 화면 하단 입력 박스 + 상태줄 영역을 영역 단위로 절삭(어휘 substring 삭제 금지 — R3 회귀).
 // 마지막 두 구분선 사이에 ❯/> 프롬프트가 있어야 입력 박스로 인정(본문 수평선·표 테두리 보존 — R10).
 function stripBottomUI(text) {
@@ -831,7 +856,8 @@ function createChannelServer(opts) {
       setDialogInfo(dialog ? parseDialog(screen) : null);   // 선택지 구조 → 채팅에서 버튼으로 렌더
       if (dialog) { stableCount = 0; lastFreshSig = ''; return; }
 
-      const parsed = parseTranscript(stripBottomUI(history), paneWidth).map(m => ({ ...m, text: ch.redactLoginCodes(m.text) }));
+      const side = stripSidePanel(history);
+      const parsed = parseTranscript(stripBottomUI(side.text), side.col > 0 ? side.col : paneWidth).map(m => ({ ...m, text: ch.redactLoginCodes(m.text) }));
       const anchor = anchorIndex(parsed);
       if (anchor === -1 && screenFeed().length && parsed.length && !matchesRunInFeed(parsed.slice(-1))) {
         anchorLossPolls++;
@@ -1250,7 +1276,7 @@ function resolveTarget(ROOT, env) {
 
 module.exports = {
   // 순수 함수
-  displayWidth, stripBottomUI, parseTranscript, extractDraft, detectBusy, inputBoxReady, dialogOpen, parseDialog, parseOnboarding, loginUrl, strip, norm,
+  displayWidth, stripSidePanel, stripBottomUI, parseTranscript, extractDraft, detectBusy, inputBoxReady, dialogOpen, parseDialog, parseOnboarding, loginUrl, strip, norm,
   writeJsonAtomic, readJsonStrict,
   // 팩토리
   createChannel, createChannelServer, resolveTarget, anaNameOf, defaultSession, isAnaSession,
