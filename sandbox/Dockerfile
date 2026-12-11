@@ -25,7 +25,8 @@ RUN cd /opt/ana-template && su node -s /bin/sh -c 'npm ci --no-audit --no-fund &
 COPY sandbox/netguard.sh /usr/local/bin/ana-netguard
 COPY sandbox/entrypoint.sh /usr/local/bin/ana-entrypoint
 COPY sandbox/agent.sh /usr/local/bin/ana-agent
-RUN chmod 755 /usr/local/bin/ana-netguard /usr/local/bin/ana-entrypoint /usr/local/bin/ana-agent \
+COPY sandbox/app-supervisor.sh /usr/local/bin/ana-app-supervisor
+RUN chmod 755 /usr/local/bin/ana-netguard /usr/local/bin/ana-entrypoint /usr/local/bin/ana-agent /usr/local/bin/ana-app-supervisor \
  && mkdir -p /ana && chown node:node /ana
 
 # Starts as root only to set the network guard inside the container's own network namespace,

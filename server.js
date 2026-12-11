@@ -97,6 +97,18 @@ if (env.ANA_TEST) {
     TARGETS_FILE: env.TARGETS_FILE || path.join(DATA_DIR, 'targets.json'),  // 사람별 최근 코딩 에이전트 세션
   });
   api.bootstrap(app.ch.feed);
+  // Public-app guard (public-app-guard.js, Hub P2 H8): in a sandbox with a published app, requests marked as
+  // public or addressed to the public app domain never reach this server. In front of every request handler.
+  const refusePublic = require('./public-app-guard.js').createPublicAppGuard(env);
+  if (refusePublic) {
+    const inner = app.server.listeners('request');
+    app.server.removeAllListeners('request');
+    app.server.on('request', (req, res) => {
+      if (!refusePublic(req)) { for (const fn of inner) fn.call(app.server, req, res); return; }
+      res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', connection: 'close' });
+      res.end('forbidden\n');
+    });
+  }
   app.listen(() => {
     const host = BIND === '0.0.0.0' ? 'localhost' : BIND;
     console.log(`\nANA → http://${host}:${PORT}   (ana: ${ANA_NAME}, tmux target: ${TARGET})`);

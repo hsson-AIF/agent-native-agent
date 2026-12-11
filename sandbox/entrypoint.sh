@@ -52,10 +52,20 @@ if ! tmux has-session -t "=$TMUX_SESSION" 2>/dev/null; then
   echo "[sandbox] started agent in tmux '$TMUX_SESSION'"
 fi
 
-# 3. Server under a restart loop. ANA_SUPERVISED=1 makes "restart server" exit and come back here.
+# 3. The app (Hub P2): with an app port, a supervisor keeps <ANA folder>/.ana/app.sh running on 0.0.0.0:$ANA_APP_PORT
+# and starts it again when it dies — so a new pod (sleep → wake, OOM) brings the app back by itself.
+app_sup=0
+if [ -n "${ANA_APP_PORT:-}" ]; then
+  ana-app-supervisor "$DIR" &
+  app_sup=$!
+  echo "[sandbox] app supervisor watching $DIR/.ana/app.sh (port $ANA_APP_PORT)"
+fi
+
+# 4. Server under a restart loop. ANA_SUPERVISED=1 makes "restart server" exit and come back here.
 child=0
 stop() {
   [ "$child" -gt 0 ] && kill "$child" 2>/dev/null || true
+  [ "$app_sup" -gt 0 ] && kill "$app_sup" 2>/dev/null || true
   tmux kill-server 2>/dev/null || true
   exit 0
 }

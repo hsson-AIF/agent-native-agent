@@ -14,6 +14,15 @@ A new ANA has **no PRD and an empty Work tab**. The PRD is written *from* the fi
 - **Sketches.** People can draw a rough screen (Sketch) and send it; it arrives as an image attachment (`.ana/uploads/sketch-….png`). Read it, build from it, and keep it in the PRD under *Sketches* as `![what it shows](/uploads/<file name>)`.
 - **Keep the PRD true.** Whenever what the app does changes — a request in chat, an Evolve proposal, an update — update the PRD (*Work*, *What is here now*) and save a new version. If the kinds of work or their fields changed, update `work-ontology.js` in the same turn — bump `meta.version` and fix the `description` (a struck-through reference in Knowledge › Ontology means it went stale).
 
+## A public app (sandboxes with an app port)
+
+When `ANA_APP_PORT` is set (`echo $ANA_APP_PORT`, 3000 on the Hub's k8s machine), this ANA can also run an app that people outside open on its own domain; the Hub sends the host names an admin listed to this port. Keep that app separate from this dashboard:
+
+- **Start it from `.ana/app.sh`** — a supervisor runs that file with `PORT=$ANA_APP_PORT HOST=0.0.0.0`, writes its output to `.ana/app.log`, starts it again 5 s after it dies (backing off to a minute while it keeps dying), and brings it back after the sandbox sleeps and wakes. End the script with `exec` (e.g. `exec node app/server.js`) and listen on `0.0.0.0:$PORT`. Do not start the app any other way (not in tmux, not with `&`): it would not come back.
+- **Restart it** after changing it: `kill -- -$(cat .ana/app.pid)` — it is up again in about 5 s; check with `curl -s localhost:$ANA_APP_PORT/…` and `tail .ana/app.log`. **Turn it off**: delete `.ana/app.sh`, then the same kill.
+- **It is public.** Its requests carry `X-Forwarded-For` / `X-Real-IP` with the visitor's address (use them for login rate limits), never a signed-in identity. Keep secrets (API keys) in files under `~/.config/<app>/` with mode 600, never in code, env or git. For a login, use a session cookie `__Host-…; Secure; HttpOnly; SameSite=Lax` (or stricter), hashed passwords (scrypt), per-IP and per-account attempt limits and CSRF tokens on changes; put these in the PRD when you build it.
+- **Never let it reach this dashboard** (port 8809): no proxying or fetching URLs it is given. This server refuses requests marked as public (`X-ANA-Public-App`) or sent to the public app domain anyway.
+
 ## Other rules
 
 - Don't patch `channel-core.js` — it is the shared runtime (see `skills/ana-update`).
