@@ -62,6 +62,15 @@ if [ -n "${ANA_APP_PORT:-}" ]; then
 fi
 
 # 4. Server under a restart loop. ANA_SUPERVISED=1 makes "restart server" exit and come back here.
+# With an app port, the public-app guard (H8) comes from the image, not the ANA folder: a folder made from an
+# older image, or moved in, has a server.js without it. Only the server command gets it — no NODE_OPTIONS, so
+# nothing else inherits it. If it is missing the server does not start (closed, not open).
+server_cmd=(node server.js)
+if [ -n "${ANA_APP_PORT:-}" ]; then
+  GUARD=/usr/local/lib/ana/public-app-preload.js
+  if [ ! -f "$GUARD" ]; then echo "[sandbox] $GUARD missing — not starting the server without the public-app guard" >&2; exit 70; fi
+  server_cmd=(node --require "$GUARD" server.js)
+fi
 child=0
 stop() {
   [ "$child" -gt 0 ] && kill "$child" 2>/dev/null || true
@@ -71,7 +80,7 @@ stop() {
 }
 trap stop TERM INT
 while :; do
-  node server.js &
+  "${server_cmd[@]}" &
   child=$!
   wait "$child" || true
   echo "[sandbox] server exited; starting again in 1s"

@@ -26,6 +26,8 @@ COPY sandbox/netguard.sh /usr/local/bin/ana-netguard
 COPY sandbox/entrypoint.sh /usr/local/bin/ana-entrypoint
 COPY sandbox/agent.sh /usr/local/bin/ana-agent
 COPY sandbox/app-supervisor.sh /usr/local/bin/ana-app-supervisor
+# The public-app guard the entrypoint preloads into the ANA server (independent of the ANA folder's copy).
+COPY public-app-guard.js sandbox/public-app-preload.js /usr/local/lib/ana/
 RUN chmod 755 /usr/local/bin/ana-netguard /usr/local/bin/ana-entrypoint /usr/local/bin/ana-agent /usr/local/bin/ana-app-supervisor \
  && mkdir -p /ana && chown node:node /ana
 
