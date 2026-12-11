@@ -83,6 +83,54 @@ t('parseTranscript: 사용자/에이전트/도구/도구결과 분리', () => {
   assert.equal(m[3].text, '답변입니다.');
 });
 
+t('dashboard.html: 진행 중인 명령·출력은 줄마다가 아니라 한 줄로 묶어 보인다(pendingView)', () => {
+  const vm = require('node:vm');
+  const html = fs.readFileSync(path.join(ROOT, 'dashboard.html'), 'utf8');
+  const src = /\nfunction pendingView\(list\) \{[\s\S]*?\n\}\n/.exec(html);
+  assert.ok(src, 'pendingView not found');
+  const pv = vm.runInNewContext(src[0] + ';pendingView');
+  const v = pv([
+    { role: 'user', text: '돌려놓기 기능은 없애줘' },
+    { role: 'tool', text: 'Bash(cd /ana/x; grep -n "undo" a.js | head -30)' },
+    { role: 'toolresult', text: '12: undo()' },
+    { role: 'tool', text: 'Bash(grep -rn restore .)' },
+    { role: 'tool', text: 'Read(a.js)' },
+    { role: 'assistant', text: '찾았어요.' },
+    { role: 'toolresult', text: 'Allowed by auto mode classifier' },
+  ]);
+  assert.deepEqual(v.map((m) => [m.role, m.text]), [
+    ['user', '돌려놓기 기능은 없애줘'],
+    ['tool', 'Working · 3 steps · Read'],
+    ['assistant', '찾았어요.'],
+    ['tool', 'Working…'],
+  ]);
+  assert.ok(!JSON.stringify(v).includes('grep'), 'no command text on screen while working');
+  assert.deepEqual(pv([]), []);
+  assert.deepEqual(pv([{ role: 'assistant', text: 'a' }]), [{ role: 'assistant', text: 'a' }]);
+});
+
+t('dashboard.html: 첨부한 사진은 화면 미러(진행 중·저장 뒤)에서도 경로 목록이 아니라 사진으로 보인다', () => {
+  const vm = require('node:vm');
+  const html = fs.readFileSync(path.join(ROOT, 'dashboard.html'), 'utf8');
+  const pick = (re, what) => { const m = re.exec(html); assert.ok(m, what + ' not found'); return m[0]; };
+  const code = [
+    pick(/\nconst escapeHtml = [^\n]+\n/, 'escapeHtml'), pick(/\nconst isSlash = [^\n]+\n/, 'isSlash'),
+    pick(/\nfunction splitUserText\(t\) \{[\s\S]*?\n\}\n/, 'splitUserText'), pick(/\nconst imgTile = [^\n]+\n/, 'imgTile'),
+    pick(/\nconst IMG_UPLOAD = [^\n]+\n/, 'IMG_UPLOAD'), pick(/\nfunction userMsgHtml\([\s\S]*?\n\}\n/, 'userMsgHtml'),
+    pick(/\nconst hasAttachments = [^\n]+\n/, 'hasAttachments'),
+  ].join('') + ';({ userMsgHtml, hasAttachments })';
+  const { userMsgHtml, hasAttachments } = vm.runInNewContext(code, { encodeURIComponent });
+  const sent = '2 attached file(s) — read and check these paths:\n- /ana/review-note-ana/.ana/uploads/20261211122036-0e6eba-IMG_7475.png\n- /ana/review-note-ana/.ana/uploads/notes.pdf\n\n+11 이라고 나오는데 왜 6장이야';
+  assert.ok(hasAttachments(sent)); assert.ok(!hasAttachments('그냥 메시지'));
+  const h = userMsgHtml(sent);
+  assert.match(h, /<img src="\/uploads\/20261211122036-0e6eba-IMG_7475\.png"/);
+  assert.match(h, /chip file"><span class="k">File<\/span><span class="ct">notes\.pdf</);
+  assert.match(h, /<div class="msg user">\+11 이라고 나오는데 왜 6장이야<\/div>/);
+  assert.ok(!h.includes('attached file(s)') && !h.includes('/ana/review-note-ana/.ana/uploads/'), 'no path list on screen');
+  assert.match(html, /if \(hasAttachments\(stripSender\(m\.text\)\)\) return `<div class="umsg"\$\{seq\}>\$\{userMsgHtml/, 'saved screen-mirror messages use it');
+  assert.match(html, /if \(m\.role === 'user' && hasAttachments\(t\)\)/, 'the live (pending) message uses it');
+});
+
 t('dashboard.html: 스크립트가 로드 시 예외 없이 끝까지 실행된다 (TDZ 회귀 방지)', () => {
   // 실제 사고: 부트스트랩(setMode)이 `let contextChips` 선언줄보다 위에서 실행돼
   // "Cannot access 'contextChips' before initialization"이 나고, 그 예외가 스크립트

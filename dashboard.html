@@ -3986,6 +3986,19 @@ function toolSummary(tools) {
 }
 const logImg = (ref) => `/api/agentlog/img?target=${encodeURIComponent((health && health.target) || '')}&ref=${encodeURIComponent(ref)}`;
 const imgTile = (src) => `<a class="limg" href="${src}" target="_blank" rel="noopener"><img src="${src}" alt="" loading="lazy"></a>`;
+// A message someone sent, with what came with it: attached pictures as tiles, other files and context as chips, then the
+// words. The same in the log and in the screen mirror (live and saved), so an attachment never shows as a path list.
+const IMG_UPLOAD = /\.ana\/uploads\/[^/]+\.(png|jpe?g|gif|webp)$/i;
+function userMsgHtml(raw, { attrs = '', images = [], tag = '' } = {}) {
+  const { text, files, ctx } = splitUserText(raw);
+  const imgs = [...images, ...files.filter((f) => IMG_UPLOAD.test(f)).map((f) => `/uploads/${encodeURIComponent(f.split('/').pop())}`)];
+  const other = files.filter((f) => !IMG_UPLOAD.test(f));
+  return `${imgs.length ? `<div class="limgs">${imgs.map(imgTile).join('')}</div>` : ''}${
+    ctx.length || other.length ? `<div class="uctx">${ctx.map((c) => `<span class="chip"><span class="k">${escapeHtml(c.k)}</span><span class="ct">${escapeHtml(c.t)}</span></span>`).join('')}${
+      other.map((f) => `<span class="chip file"><span class="k">File</span><span class="ct">${escapeHtml(f.split('/').pop())}</span></span>`).join('')}</div>` : ''}${
+    text ? `<div class="msg user${isSlash(text) ? ' cmd' : ''}"${attrs}>${tag}${escapeHtml(text)}</div>` : ''}`;
+}
+const hasAttachments = (raw) => { const { files, ctx } = splitUserText(raw); return files.length > 0 || ctx.length > 0; };
 // 대시보드가 보낸 메시지의 부가물(붙여넣기 태그·첨부 경로·컨텍스트 칩)을 떼어 그림·칩으로 보여 준다
 function splitUserText(t) {
   let text = String(t).replace(/<\/?pasted_content[^>]*>/g, '').trim();
@@ -4000,13 +4013,7 @@ function logItemHtml(it) {
   const id = escapeHtml(it.id);
   if (it.kind === 'user' && instructionInfo(it.text)) return instrCardHtml(instructionInfo(it.text), ` data-lid="${id}" data-seq="${it.rev}"`);
   if (it.kind === 'user') {
-    const { text, files, ctx } = splitUserText(it.text);
-    const imgs = [...(it.images || []).map(logImg), ...files.filter((f) => /\.ana\/uploads\/[^/]+\.(png|jpe?g|gif|webp)$/i.test(f)).map((f) => `/uploads/${encodeURIComponent(f.split('/').pop())}`)];
-    const other = files.filter((f) => !/\.ana\/uploads\/[^/]+\.(png|jpe?g|gif|webp)$/i.test(f));
-    return `<div class="umsg" data-lid="${id}">${imgs.length ? `<div class="limgs">${imgs.map(imgTile).join('')}</div>` : ''}${
-      ctx.length || other.length ? `<div class="uctx">${ctx.map((c) => `<span class="chip"><span class="k">${escapeHtml(c.k)}</span><span class="ct">${escapeHtml(c.t)}</span></span>`).join('')}${
-        other.map((f) => `<span class="chip file"><span class="k">File</span><span class="ct">${escapeHtml(f.split('/').pop())}</span></span>`).join('')}</div>` : ''}${
-      text ? `<div class="msg user${isSlash(text) ? ' cmd' : ''}" data-seq="${it.rev}">${escapeHtml(text)}</div>` : ''}</div>`;
+    return `<div class="umsg" data-lid="${id}">${userMsgHtml(it.text, { attrs: ` data-seq="${it.rev}"`, images: (it.images || []).map(logImg) })}</div>`;
   }
   if (it.kind === 'assistant') return `<div class="msg assistant md" data-lid="${id}">${mdHtml(it.text)}</div>`;
   if (it.kind === 'tools') {
@@ -4143,6 +4150,7 @@ const msgHtml = (m) => {
     // 보낸 사람이 나 자신이면 배지는 군더더기다 — 남이 보낸 것만 표시한다.
     const tag = who2 && who2.email !== me.email
       ? `<span class="msg-by">${avatarHtml(who2.email, 'sm')}${escapeHtml(who2.name)}</span>` : '';
+    if (hasAttachments(stripSender(m.text))) return `<div class="umsg"${seq}>${userMsgHtml(stripSender(m.text), { tag })}</div>`;
     return `<div class="msg user${isSlash(stripSender(m.text)) ? ' cmd' : ''}"${seq}>${tag}${escapeHtml(stripSender(m.text))}</div>`;
   }
   return `<div class="msg ${m.role}"${seq}>${escapeHtml(m.text)}</div>`;
@@ -4187,7 +4195,24 @@ function groupActs() {
   dirty.forEach(grpSummary);
 }
 function markClip() { document.querySelectorAll('.act.toolresult:not(.expanded)').forEach((el) => { el.classList.toggle('clip', el.scrollHeight > el.clientHeight + 2); }); }
+// While the agent works, its commands and their output are steps, not conversation: one line stands for each run of
+// them ("Working · 3 steps · Bash"). The whole commands are kept — once the turn is saved they sit in the folded
+// group of steps under the reply, as before.
+function pendingView(list) {
+  const out = [];
+  for (const m of list || []) {
+    const act = m.role === 'tool' || m.role === 'toolresult';
+    const last = out[out.length - 1];
+    if (!act) { out.push(m); continue; }
+    const name = m.role === 'tool' ? ((/^([A-Za-z][\w.-]*)\(/.exec(m.text || '') || [])[1] || String(m.text || '').split(/\s/)[0].slice(0, 40)) : '';
+    if (last && last.steps) { if (m.role === 'tool') { last.steps++; last.name = name || last.name; } }
+    else out.push({ role: 'tool', steps: m.role === 'tool' ? 1 : 0, name });
+  }
+  for (const m of out) if (m.steps != null) m.text = `Working${m.steps ? ` · ${m.steps} step${m.steps > 1 ? 's' : ''}` : '…'}${m.name ? ` · ${m.name}` : ''}`;
+  return out;
+}
 function renderPending(list) {
+  list = pendingView(list);
   const box = $('pendingWrap');
   const cls = (m) => (m.role === 'tool' || m.role === 'toolresult') ? 'act ' + m.role : 'msg ' + m.role;
   // 제자리 갱신: 통째로 지우지 않는다(지우면 비었다→다시그림으로 높이가 출렁여 메시지가 위아래로 튄다).
@@ -4196,8 +4221,12 @@ function renderPending(list) {
   list.forEach((m, i) => {
     let el = box.children[i];
     if (!el) { el = document.createElement('div'); box.appendChild(el); }
-    if (el.dataset.role !== m.role) { el.className = cls(m); el.dataset.role = m.role; }
     const t = m.role === 'user' ? stripSender(m.text) : m.text;
+    if (m.role === 'user' && hasAttachments(t)) {   // pictures as tiles here too, not a list of paths
+      if (el.dataset.text !== t) { el.className = 'umsg'; el.dataset.role = m.role; el.dataset.text = t; el.innerHTML = userMsgHtml(t); }
+      return;
+    }
+    if (el.dataset.role !== m.role || el.dataset.text != null) { el.className = cls(m); el.dataset.role = m.role; delete el.dataset.text; }
     if (el.textContent !== t) el.textContent = t;
   });
 }
@@ -4206,7 +4235,8 @@ function dropPendingDup(msgs) {
   const box = $('pendingWrap');
   for (const m of msgs) {
     const el = box.children[0]; if (!el) return;
-    if (el.dataset.role === m.role && (normWs(m.text) === normWs(el.textContent) || normWs(m.text).startsWith(normWs(el.textContent)))) el.remove();
+    const et = el.dataset.text != null ? el.dataset.text : el.textContent;
+    if (el.dataset.role === m.role && (normWs(stripSender(m.text)) === normWs(et) || normWs(m.text) === normWs(et) || normWs(m.text).startsWith(normWs(et)))) el.remove();
   }
 }
 function updateEmpty() {
