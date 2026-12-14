@@ -15,6 +15,12 @@ RUN apt-get update \
       tmux git ca-certificates curl procps tini ripgrep python3 less openssh-client iptables \
  && rm -rf /var/lib/apt/lists/*
 
+# So the agent can see its own screens (ana-screenshot): headless Chromium, Korean and emoji fonts, puppeteer-core.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends chromium fonts-noto-cjk fonts-noto-color-emoji \
+ && rm -rf /var/lib/apt/lists/* \
+ && npm install -g --no-audit --no-fund puppeteer-core@22.15.0 && npm cache clean --force
+
 RUN npm install -g --no-audit --no-fund "@anthropic-ai/claude-code@${CLAUDE_VERSION}" \
  && npm cache clean --force \
  && su node -s /bin/sh -c 'claude --version' | grep -q "^${CLAUDE_VERSION} "
@@ -31,8 +37,9 @@ COPY sandbox/app-supervisor.sh /usr/local/bin/ana-app-supervisor
 COPY sandbox/runtime-sync.sh /usr/local/bin/ana-runtime-sync
 RUN echo "$ANA_REV" > /etc/ana-image-rev
 # The public-app guard the entrypoint preloads into the ANA server (independent of the ANA folder's copy).
-COPY public-app-guard.js sandbox/public-app-preload.js /usr/local/lib/ana/
-RUN chmod 755 /usr/local/bin/ana-netguard /usr/local/bin/ana-entrypoint /usr/local/bin/ana-agent /usr/local/bin/ana-app-supervisor /usr/local/bin/ana-runtime-sync \
+COPY public-app-guard.js sandbox/public-app-preload.js sandbox/screenshot.js /usr/local/lib/ana/
+COPY sandbox/screenshot.sh /usr/local/bin/ana-screenshot
+RUN chmod 755 /usr/local/bin/ana-netguard /usr/local/bin/ana-entrypoint /usr/local/bin/ana-agent /usr/local/bin/ana-app-supervisor /usr/local/bin/ana-runtime-sync /usr/local/bin/ana-screenshot \
  && mkdir -p /ana && chown node:node /ana
 
 # Starts as root only to set the network guard inside the container's own network namespace,

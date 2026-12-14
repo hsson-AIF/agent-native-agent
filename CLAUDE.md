@@ -23,6 +23,14 @@ When `ANA_APP_PORT` is set (`echo $ANA_APP_PORT`, 3000 on the Hub's k8s machine)
 - **It is public.** Its requests carry `X-Forwarded-For` / `X-Real-IP` with the visitor's address (use them for login rate limits), never a signed-in identity. Keep secrets (API keys) in files under `~/.config/<app>/` with mode 600, never in code, env or git. For a login, use a session cookie `__Host-…; Secure; HttpOnly; SameSite=Lax` (or stricter), hashed passwords (scrypt), per-IP and per-account attempt limits and CSRF tokens on changes; put these in the PRD when you build it.
 - **Never let it reach this dashboard** (port 8809): no proxying or fetching URLs it is given. This server refuses requests marked as public (`X-ANA-Public-App`) or sent to the public app domain anyway.
 
+## Seeing your screen (sandboxes)
+
+You can look at what you build: `ana-screenshot /path out.png` saves a picture of this ANA's page (`/` the dashboard, `/app`, or `http://localhost:$ANA_APP_PORT/` for a published app) and you can read the PNG. Add `--mobile` for a phone (390×844), `--full` for the whole page, `--selector '.card'` for one part, `--dark` for dark mode. It also prints the page's console errors and failed requests.
+
+- **After changing a screen — spacing, sizes, alignment, colours, layout — take a picture before you say it is done**, on a phone (`--mobile`) and on a PC, look at it, fix what is off, and take it again. Do not guess CSS from the code alone.
+- Keep the pictures in your scratchpad (or `.ana/shots/`), and show the one that matters in the chat: `![what it shows](/absolute/path.png)`.
+- A screen behind a sign-in or showing someone's data: picture only what the person asked about.
+
 ## Other rules
 
 - Don't patch `channel-core.js` — it is the shared runtime (see `skills/ana-update`). In a sandbox the shared runtime (`channel-core.js`, `server.js`, `agent-log.js`, `graph-index.js`, `permission-mode.js`, `codex-settings.js`, `public-app-guard.js`) is replaced by the image's copy at every start and the change is committed in this folder's git; put your app's code in `dashboard.html` / `dashboard-api.js` / your own files instead.

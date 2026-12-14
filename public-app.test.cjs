@@ -201,5 +201,5 @@ test('entrypoint: the server command alone gets the image guard (no NODE_OPTIONS
   assert.doesNotMatch(ep, /NODE_OPTIONS=/, "never set for everything the entrypoint starts");
   assert.match(ep, /missing — not starting the server/);
   const df = fs.readFileSync(path.join(__dirname, 'sandbox', 'Dockerfile'), 'utf8');
-  assert.match(df, /COPY public-app-guard\.js sandbox\/public-app-preload\.js \/usr\/local\/lib\/ana\//);
+  assert.match(df, /COPY public-app-guard\.js sandbox\/public-app-preload\.js (\S+ )*\/usr\/local\/lib\/ana\//);
 });
