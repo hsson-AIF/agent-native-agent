@@ -313,6 +313,22 @@ t('R4 stripBottomUI: 입력 박스·상태 영역 제거, 본문 보존 (CR-4c/M
   assert.deepEqual(m.map((x) => [x.role, x.text]), [['assistant', '응답 본문']]);
 });
 
+t('R13 parseTranscript: 깜빡여 ●가 꺼진 도구 줄("  Fetch(…)")은 사용자 말풍선에 붙지 않고 도구로', () => {
+  const on = '❯ 이걸로 거래내역 가져오는건 안되는거야?\n\n  https://bankapi.co.kr/blog/transaction-automation\n\n● Fetch(https://bankapi.co.kr/blog/transaction-automation)\n';
+  const off = on.replace('● Fetch(', '  Fetch(');
+  for (const [what, text] of [['dot on', on], ['dot off', off]]) {
+    const m = srv.parseTranscript(text);
+    assert.deepEqual(m.map((x) => x.role), ['user', 'tool'], what);
+    assert.ok(!m[0].text.includes('Fetch('), `${what}: the user's message stays as written`);
+    assert.equal(m[1].text, 'Fetch(https://bankapi.co.kr/blog/transaction-automation)', what);
+  }
+  // the same blink for Bash, after an answer; and words that merely start like a tool name stay text
+  const m2 = srv.parseTranscript('● 확인할게요.\n  Bash(ls -la)\n');
+  assert.deepEqual(m2.map((x) => [x.role, x.text]), [['assistant', '확인할게요.'], ['tool', 'Bash(ls -la)']]);
+  const m3 = srv.parseTranscript('❯ 이 설명 좀 봐\n  Read the docs first, then Bash it\n');
+  assert.deepEqual(m3.map((x) => x.role), ['user'], 'no "(" right after the name: plain text');
+});
+
 t('R12 stripSidePanel: 오른쪽 diff 패널(│…)을 열 기준으로 잘라 내고, 표는 남긴다', () => {
   const pad = (l, w = 110) => l + ' '.repeat(Math.max(0, w - srv.displayWidth(l)));
   const panel = ['─'.repeat(40), 'New file not yet staged.', 'Run `git add :/app.html` to see line counts.', '', '─'.repeat(40), 'app.html (untracked)', '─'.repeat(40), 'dashboard-api.js   +214', '', ''];

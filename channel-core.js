@@ -90,7 +90,11 @@ function stripBottomUI(text) {
 // 접힌 도구 요약(마커 없는 한 줄): v2.1.x가 ⏺/⎿ 없이 "Read 1 file, ran 1 shell command"로 렌더(coding-M1)
 const FOLDED_TOOL_RE = /^(Read|Ran|Listed|Searched|Updated|Wrote|Edited|Created|Removed|Fetched|Called) \d+ /;
 // 알려진 도구 이름 화이트리스트: ⏺ 뒤 첫 토큰이 이것일 때만 tool 판정(coding-M2 — 본문 정규식 오탐 제거)
-const TOOL_NAMES = /^(Read|Edit|Write|Bash|Grep|Glob|Task|WebFetch|WebSearch|Update Todos|NotebookEdit|MultiEdit|TodoWrite|Ls|Search)\b/;
+const TOOL_NAMES = /^(Read|Edit|Write|Bash|Grep|Glob|Task|WebFetch|Fetch|WebSearch|Update Todos|NotebookEdit|MultiEdit|TodoWrite|Ls|Search|Agent|Skill)\b/;
+// A tool call whose ● is blinking off (Claude Code blinks it while the tool runs): the line is then "  Fetch(…)" —
+// two spaces, like the next line of the message above. Read it as the tool line it is, or it slips into that
+// message and out again with every blink. Only a known tool name directly followed by "(".
+const BLINKED_TOOL = /^ {2}(Read|Edit|Write|Bash|Grep|Glob|Task|WebFetch|Fetch|WebSearch|NotebookEdit|MultiEdit|Search|Agent|Skill)\(/;
 
 // 에이전트 턴 마커: 구버전은 ⏺(U+23FA), v2.2.x는 ●(U+25CF)로 렌더한다.
 // 인식 못 하면 에이전트 줄이 직전 사용자 메시지 본문으로 흡수돼 파란 말풍선에 합쳐진다.
@@ -129,6 +133,7 @@ function parseTranscript(text, width = 200) {
       prevRaw = line; lastBlank = false; continue;
     }
     if (/^⎿/.test(t)) { flush(); cur = { role: 'toolresult', text: t.replace(/^⎿\s*/, '') }; prevRaw = line; lastBlank = false; continue; }
+    if (BLINKED_TOOL.test(line)) { flush(); cur = { role: 'tool', text: t }; prevRaw = line; lastBlank = false; continue; }
     // 마커 없는 접힌 도구 요약(본문 시작 위치) → tool로 승격(coding-M1)
     if (!cur && FOLDED_TOOL_RE.test(t)) { cur = { role: 'tool', text: t }; prevRaw = line; lastBlank = false; continue; }
     if (cur) {
