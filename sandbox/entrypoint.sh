@@ -29,6 +29,10 @@ cd "$DIR"
 # folder with a new image. Committed in the folder's git; .ana/runtime-pin keeps a folder's own (runtime-sync.sh).
 ana-runtime-sync /opt/ana-template "$DIR" || echo "[sandbox] runtime sync failed — starting with the folder's copy" >&2
 
+# 1c. The agent looks at the screens it changes: a rule in the user-level CLAUDE.md and two Claude Code hooks (a
+# changed screen file without a picture since holds the turn once). From the image, so old folders get it too.
+node /usr/local/lib/ana/ui-check.js install "$HOME" || echo "[sandbox] screen check not installed" >&2
+
 # 2. Agent session <name>-claude. The agent is the pane's own command, not typed into a shell: under gVisor
 # tmux cannot see a pane's foreground process and falls back to the pane's command, so a shell pane always
 # reads as "bash" (ANA then refuses to send). remain-on-exit keeps the pane after the agent exits, so

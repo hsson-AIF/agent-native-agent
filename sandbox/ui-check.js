@@ -1,0 +1,110 @@
+#!/usr/bin/env node
+// UI check — a sandbox agent looks at the screens it changes, by itself. Installed from the image at every start, so
+// it holds whatever the ANA folder's own rules say (old folders do not have them):
+//   install <home>  the rule in the user-level CLAUDE.md (a managed block) and two Claude Code hooks in settings.json,
+//                   for ~/.claude and every per-session ~/.claude-<name> (new sessions copy settings.json from ~/.claude)
+//   post            (PostToolUse on Edit/Write) a screen file changed → remember it in <project>/.ana/ui-check.json
+//   stop            (Stop) screen files changed and no picture taken since → hold the turn once: take pictures, look, fix
+//   ana-screenshot marks a picture taken (markShot).
+// It never loops: the Stop hook lets a turn end when Claude Code says the hook already held it once, and it holds a
+// change only once (an agent may answer that the change cannot affect any screen).
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+
+const ME = 'ana/ui-check.js';
+const SCREEN_FILE = /\.(html?|css|scss|sass|less|vue|svelte|jsx|tsx)$/i;
+const SCREEN_DIR = /(^|\/)(public|static|app|web|www|frontend|client|assets|ui)\//i;
+function isScreenFile(file) {
+  const f = String(file || '');
+  if (!f || /(^|\/)(node_modules|\.git|\.ana)\//.test(f)) return false;
+  return SCREEN_FILE.test(f) || (/\.(m?js)$/i.test(f) && SCREEN_DIR.test(f));
+}
+const stateFile = (project) => path.join(project, '.ana', 'ui-check.json');
+function readState(project) { try { return JSON.parse(fs.readFileSync(stateFile(project), 'utf8')) || {}; } catch { return {}; } }
+function writeState(project, st) {
+  try { fs.mkdirSync(path.dirname(stateFile(project)), { recursive: true }); const t = stateFile(project) + '.tmp'; fs.writeFileSync(t, JSON.stringify(st)); fs.renameSync(t, stateFile(project)); } catch {}
+}
+const now = () => Date.now();
+
+// PostToolUse: remember the screen files this turn changed.
+function onPost(input) {
+  const ti = input.tool_input || {};
+  const file = ti.file_path || ti.notebook_path || '';
+  const project = input.cwd || process.cwd();
+  if (!isScreenFile(file)) return null;
+  const st = readState(project);
+  const rel = path.isAbsolute(file) ? path.relative(project, file) || file : file;
+  st.pending = [...new Set([...(st.pending || []), rel])].slice(-20);
+  st.changedAt = now();
+  writeState(project, st);
+  return st;
+}
+// Stop: changed screen files, no picture since, not asked about this change yet → hold the turn with what to do.
+function onStop(input) {
+  if (input.stop_hook_active) return null;   // held once already: let it end
+  const project = input.cwd || process.cwd();
+  const st = readState(project);
+  if (!st.changedAt || !(st.pending || []).length) return null;
+  if ((st.shotAt || 0) >= st.changedAt || (st.askedAt || 0) >= st.changedAt) return null;
+  st.askedAt = now(); writeState(project, st);
+  const files = st.pending.slice(-6).join(', ');
+  return { decision: 'block', reason: `You changed screen files (${files}) and have not looked at the result. Before you finish: run ana-screenshot on the pages they affect — a phone (--mobile) and a PC — read the PNGs, fix what is off (spacing, sizes, alignment, overflow, wrapping, contrast), take them again, and show the final one in the chat (![…](/absolute/path.png)). If none of these changes can affect what anyone sees, say so in one line and finish.` };
+}
+// ana-screenshot calls this after a picture: the pending changes have been looked at.
+function markShot(project = process.cwd()) {
+  const st = readState(project);
+  st.shotAt = now(); st.pending = [];
+  writeState(project, st);
+}
+
+const RULE = `<!-- ana:managed:start — written by the sandbox image at every start; edits here are replaced -->
+## Look at the screens you change (this sandbox)
+
+You can see your screens: \`ana-screenshot /path out.png\` (\`/\` the dashboard, \`/app\`, or \`http://localhost:$ANA_APP_PORT/\`), \`--mobile\` for a phone (390×844), \`--full\` for the whole page, \`--selector '.x'\` for one part; read the PNG. It also prints console errors and failed requests.
+Whenever you change what people see — layout, spacing, sizes, alignment, colours, a new screen — take pictures on a phone and a PC before you say it is done, look at them, fix what is off and take them again. Do not tune CSS from the code alone. Show the final picture in the chat: \`![what it shows](/absolute/path.png)\`. If you finish without looking, a hook will remind you once.
+<!-- ana:managed:end -->`;
+function installRule(dir) {
+  const f = path.join(dir, 'CLAUDE.md');
+  let s = ''; try { s = fs.readFileSync(f, 'utf8'); } catch {}
+  const re = /<!-- ana:managed:start[\s\S]*?<!-- ana:managed:end -->/;
+  const next = re.test(s) ? s.replace(re, RULE) : (s ? s.replace(/\s*$/, '\n\n') : '') + RULE + '\n';
+  if (next !== s) { fs.writeFileSync(f + '.tmp', next); fs.renameSync(f + '.tmp', f); }
+}
+function installHooks(dir, self) {
+  const f = path.join(dir, 'settings.json');
+  let c = {};
+  try { c = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') return false; }   // a broken file is left alone
+  if (!c || typeof c !== 'object' || Array.isArray(c)) return false;
+  const h = c.hooks && typeof c.hooks === 'object' ? c.hooks : (c.hooks = {});
+  const ours = (e) => JSON.stringify(e || {}).includes(ME);
+  const put = (event, entry) => { const l = Array.isArray(h[event]) ? h[event].filter((e) => !ours(e)) : []; l.push(entry); h[event] = l; };
+  put('PostToolUse', { matcher: 'Edit|Write|MultiEdit|NotebookEdit', hooks: [{ type: 'command', command: `node ${self} post` }] });
+  put('Stop', { hooks: [{ type: 'command', command: `node ${self} stop` }] });
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(f + '.tmp', JSON.stringify(c, null, 2)); fs.renameSync(f + '.tmp', f);
+  return true;
+}
+// Every Claude config folder in this home: ~/.claude and the per-session ~/.claude-<name> (0007's new sessions).
+function install(home, self = '/usr/local/lib/ana/ui-check.js') {
+  const dirs = [path.join(home, '.claude')];
+  try { for (const d of fs.readdirSync(home, { withFileTypes: true })) if (d.isDirectory() && /^\.claude-[a-z0-9][a-z0-9-]{0,31}$/.test(d.name)) dirs.push(path.join(home, d.name)); } catch {}
+  const done = [];
+  for (const d of dirs) { try { fs.mkdirSync(d, { recursive: true }); installRule(d); if (installHooks(d, self)) done.push(d); } catch {} }
+  return done;
+}
+
+if (require.main === module) {
+  const cmd = process.argv[2];
+  if (cmd === 'install') { const d = install(process.argv[3] || process.env.HOME || '/home/node'); console.log(`[sandbox] screen check installed for ${d.length} Claude folder(s)`); process.exit(0); }
+  let raw = ''; process.stdin.on('data', (c) => { raw += c; });
+  process.stdin.on('end', () => {
+    let input = {}; try { input = JSON.parse(raw || '{}'); } catch {}
+    try {
+      if (cmd === 'post') onPost(input);
+      else if (cmd === 'stop') { const r = onStop(input); if (r) process.stdout.write(JSON.stringify(r)); }
+    } catch {}
+    process.exit(0);   // a hook never breaks the agent's turn
+  });
+}
+module.exports = { isScreenFile, onPost, onStop, markShot, install, installRule, installHooks, RULE };

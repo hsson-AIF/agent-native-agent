@@ -59,6 +59,7 @@ async function shoot(o, { puppeteer = require('puppeteer-core'), executablePath 
       if (!el) throw new Error(`no element matches ${o.selector}`);
       await el.screenshot({ path: o.out });
     } else await page.screenshot({ path: o.out, fullPage: o.full });
+    try { require(path.join(__dirname, 'ui-check.js')).markShot(process.cwd()); } catch {}   // the changed screens have been looked at
     return { status: res ? res.status() : null, notes, size: fs.statSync(o.out).size };
   } finally {
     await browser.close().catch(() => {});

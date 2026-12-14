@@ -37,7 +37,7 @@ COPY sandbox/app-supervisor.sh /usr/local/bin/ana-app-supervisor
 COPY sandbox/runtime-sync.sh /usr/local/bin/ana-runtime-sync
 RUN echo "$ANA_REV" > /etc/ana-image-rev
 # The public-app guard the entrypoint preloads into the ANA server (independent of the ANA folder's copy).
-COPY public-app-guard.js sandbox/public-app-preload.js sandbox/screenshot.js /usr/local/lib/ana/
+COPY public-app-guard.js sandbox/public-app-preload.js sandbox/screenshot.js sandbox/ui-check.js /usr/local/lib/ana/
 COPY sandbox/screenshot.sh /usr/local/bin/ana-screenshot
 RUN chmod 755 /usr/local/bin/ana-netguard /usr/local/bin/ana-entrypoint /usr/local/bin/ana-agent /usr/local/bin/ana-app-supervisor /usr/local/bin/ana-runtime-sync /usr/local/bin/ana-screenshot \
  && mkdir -p /ana && chown node:node /ana
