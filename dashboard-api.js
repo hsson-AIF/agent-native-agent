@@ -449,7 +449,18 @@ function createDashboardApi(core, opts) {
   // 로그인: Claude는 새 폴더에서 Claude가 스스로 묻고 채팅이 그 화면을 보인다. Codex는 서버가 `codex login --device-auth`를 돌려
   // 링크와 한 번 쓰는 코드를 화면에 보이고, 로그인이 끝나면 팬을 다시 띄운다(원격 ANA에서도 휴대폰으로 로그인할 수 있다).
   const CLAUDE_HOME = opts.CLAUDE_HOME || process.env.ANA_CLAUDE_HOME || os.homedir();
-  const ACCT_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
+  // A shell that exists here: $SHELL, else bash, else sh (a sandbox image has neither zsh nor $SHELL).
+function loginShell() {
+  const fs = require('node:fs');
+  for (const sh of [process.env.SHELL, '/bin/bash', '/usr/bin/bash']) if (sh && fs.existsSync(sh)) return sh;
+  return '/bin/sh';
+}
+// Is this program on this server's PATH (so tmux can run it directly)?
+function onPath(bin) {
+  const fs = require('node:fs');
+  return String(process.env.PATH || '').split(path.delimiter).some((d) => { try { fs.accessSync(path.join(d, bin), fs.constants.X_OK); return true; } catch { return false; } });
+}
+const ACCT_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
   const AGENT_ACCT = {
     claude: { name: 'Claude', env: 'CLAUDE_CONFIG_DIR', prefix: '.claude-', def: () => DEFAULT_CLAUDE.dir, marks: ['.claude.json', '.ana-account'], copy: 'settings.json' },
     codex: { name: 'Codex', env: 'CODEX_HOME', prefix: '.codex-', def: () => process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), marks: ['auth.json', 'config.toml', '.ana-account'], copy: 'config.toml' },
@@ -1118,8 +1129,16 @@ function createDashboardApi(core, opts) {
       const run = kind === 'claude' ? 'exec claude'
         : signedIn ? 'exec codex'
         : `printf 'Waiting for Codex sign-in — follow the link in the ANA chat...\\n'; while [ ! -s "$CODEX_HOME/auth.json" ]; do sleep 1; done; exec codex`;
+      // The agent itself is the pane's command when it is on PATH (a sandbox, a server started from a shell): under
+      // gVisor tmux sees only a pane's own command, so a shell pane reads as "bash" and ANA refuses to send to it.
+      // Otherwise a login shell finds it (a Mac server started by launchd) — $SHELL if it exists, else bash, else sh:
+      // a sandbox image has no zsh, and a missing shell made the new session end the moment it started.
+      const direct = (kind === 'claude' || signedIn) && onPath(kind === 'claude' ? 'claude' : 'codex');
+      const cmd = direct ? (kind === 'claude' ? 'claude' : 'codex') : `${loginShell()} -lc ${JSON.stringify(run).replace(/\$/g, '\\$')}`;
       try {
-        await ctx.ch.tmux(['new-session', '-d', '-s', sess, '-c', ROOT, '-x', '160', '-y', '48', '-e', `${A.env}=${dir}`, `${process.env.SHELL || '/bin/zsh'} -lc ${JSON.stringify(run).replace(/\$/g, '\\$')}`]);
+        // remain-on-exit in the same tmux call: if the agent exits (even at once) the pane and what it printed stay,
+        // instead of the session vanishing; Restart agent respawns it.
+        await ctx.ch.tmux(['new-session', '-d', '-s', sess, '-c', ROOT, '-x', '160', '-y', '48', '-e', `${A.env}=${dir}`, cmd, ';', 'set-option', '-w', 'remain-on-exit', 'on']);
       } catch (e) { return sendJson(res, 500, { error: `Could not start the session — ${e.message}` }), true; }
       audit(actor(req), 'session.create', `${sess}: ${kind}${signedIn ? '' : ' (sign-in)'}`);
       let login = null;
