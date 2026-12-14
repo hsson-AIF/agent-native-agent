@@ -25,7 +25,7 @@ When `ANA_APP_PORT` is set (`echo $ANA_APP_PORT`, 3000 on the Hub's k8s machine)
 
 ## Other rules
 
-- Don't patch `channel-core.js` — it is the shared runtime (see `skills/ana-update`).
+- Don't patch `channel-core.js` — it is the shared runtime (see `skills/ana-update`). In a sandbox the shared runtime (`channel-core.js`, `server.js`, `agent-log.js`, `graph-index.js`, `permission-mode.js`, `codex-settings.js`, `public-app-guard.js`) is replaced by the image's copy at every start and the change is committed in this folder's git; put your app's code in `dashboard.html` / `dashboard-api.js` / your own files instead.
 - Data changes to people's work go through a diff they approve (`POST /api/agent {text, diff, why, effect}`); things you need from them go to Requests (`POST /api/requests`). Write those in plain words: why, ask, effect, if not.
 - To show a picture in the chat (a screenshot, a captcha, a chart you made), write `![what it is](/absolute/path.png)` on its own line. The file must be a png/jpg/gif/webp inside this folder or your scratchpad — anywhere else it will not show.
 - Skills for each part are in `skills/`.

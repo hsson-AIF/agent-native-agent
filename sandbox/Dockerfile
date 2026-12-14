@@ -7,6 +7,8 @@ FROM node:24.21.0-bookworm-slim
 
 # Pinned to the version checked with the Codespaces setup (.devcontainer/setup.sh).
 ARG CLAUDE_VERSION=2.1.296
+# The source commit this image is built from (docker build --build-arg ANA_REV=…); the runtime sync and the Hub show it.
+ARG ANA_REV=unknown
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
@@ -26,9 +28,11 @@ COPY sandbox/netguard.sh /usr/local/bin/ana-netguard
 COPY sandbox/entrypoint.sh /usr/local/bin/ana-entrypoint
 COPY sandbox/agent.sh /usr/local/bin/ana-agent
 COPY sandbox/app-supervisor.sh /usr/local/bin/ana-app-supervisor
+COPY sandbox/runtime-sync.sh /usr/local/bin/ana-runtime-sync
+RUN echo "$ANA_REV" > /etc/ana-image-rev
 # The public-app guard the entrypoint preloads into the ANA server (independent of the ANA folder's copy).
 COPY public-app-guard.js sandbox/public-app-preload.js /usr/local/lib/ana/
-RUN chmod 755 /usr/local/bin/ana-netguard /usr/local/bin/ana-entrypoint /usr/local/bin/ana-agent /usr/local/bin/ana-app-supervisor \
+RUN chmod 755 /usr/local/bin/ana-netguard /usr/local/bin/ana-entrypoint /usr/local/bin/ana-agent /usr/local/bin/ana-app-supervisor /usr/local/bin/ana-runtime-sync \
  && mkdir -p /ana && chown node:node /ana
 
 # Starts as root only to set the network guard inside the container's own network namespace,

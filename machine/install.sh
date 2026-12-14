@@ -217,7 +217,7 @@ run git -C "$SRC" checkout -q --detach FETCH_HEAD
 REV=$( [ "$DRY" = 1 ] && echo dry-run || git -C "$SRC" rev-parse --short HEAD )
 if [ "$DRY" = 1 ] || [ "$(docker image inspect -f '{{index .Config.Labels "ana.rev"}}' "$TAG" 2>/dev/null)" != "$REV" ]; then
   log "building $TAG from $REF ($REV)"
-  run docker build -q -f "$SRC/sandbox/Dockerfile" --label "ana.rev=$REV" -t "$TAG" "$SRC" >/dev/null
+  run docker build -q -f "$SRC/sandbox/Dockerfile" --label "ana.rev=$REV" --build-arg "ANA_REV=$REV" -t "$TAG" "$SRC" >/dev/null
   run docker tag "$TAG" ana-sandbox:current
 else
   log "image $TAG is up to date ($REV)"

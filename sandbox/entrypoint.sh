@@ -25,6 +25,10 @@ if [ ! -f "$DIR/.ana-seeded" ]; then
 fi
 cd "$DIR"
 
+# 1b. Shared runtime (channel-core.js, server.js, …) from the image, at every start — fixes to it reach this
+# folder with a new image. Committed in the folder's git; .ana/runtime-pin keeps a folder's own (runtime-sync.sh).
+ana-runtime-sync /opt/ana-template "$DIR" || echo "[sandbox] runtime sync failed — starting with the folder's copy" >&2
+
 # 2. Agent session <name>-claude. The agent is the pane's own command, not typed into a shell: under gVisor
 # tmux cannot see a pane's foreground process and falls back to the pane's command, so a shell pane always
 # reads as "bash" (ANA then refuses to send). remain-on-exit keeps the pane after the agent exits, so
