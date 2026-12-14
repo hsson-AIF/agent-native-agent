@@ -1635,6 +1635,22 @@ html.kb-open .chat-dock .composer { margin-bottom: 2px; }
 
 <script>
 const $ = (id) => document.getElementById(id);
+// This browser's own session pick. Where people are not told apart (a sandbox behind the Hub: everyone is 'local'),
+// the server's "recent session" is one for all — someone switching moved everyone's chat, and their messages.
+// So each browser keeps its pick and names it on every request to this server (x-ana-target; ?target= for the stream).
+const TARGET_KEY = 'ana-target';
+let myTarget = ''; try { myTarget = localStorage.getItem(TARGET_KEY) || ''; } catch {}
+function setMyTarget(t) { myTarget = t || ''; try { if (myTarget) localStorage.setItem(TARGET_KEY, myTarget); else localStorage.removeItem(TARGET_KEY); } catch {} }
+// The init a same-origin /api/ request should go with: x-ana-target added unless it names a target already.
+function withTarget(input, init, target, origin) {
+  if (!target) return init;
+  let u; try { u = new URL(typeof input === 'string' ? input : input.url, origin + '/'); } catch { return init; }
+  if (u.origin !== origin || !u.pathname.startsWith('/api/') || u.searchParams.has('target')) return init;
+  const h = new Headers((init && init.headers) || (typeof input === 'string' ? undefined : input.headers));
+  if (!h.has('x-ana-target')) h.set('x-ana-target', target);
+  return { ...(init || {}), headers: h };
+}
+{ const f = window.fetch.bind(window); window.fetch = (input, init) => f(input, withTarget(input, init, myTarget, location.origin)); }
 const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const post = (p, body) => fetch(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 // 에이전트 지시문에 넣을 서버 주소 — 브라우저 주소가 아니라 에이전트가 직접 닿는 로컬 주소(/api/agent-base)
@@ -3475,6 +3491,7 @@ async function applyTmuxTarget(t) {
   cfgPanel.hidden = true; $('connPill').setAttribute('aria-expanded', 'false');
   // 대화창을 비우고 진행 카드부터 — 무엇을 기다리는지 보이게
   $('msgs').innerHTML = ''; logReset(); swStart(t, `Switching to ${t}`, true);
+  setMyTarget(t);   // this browser's pick: every request from here names it
   let r; try { r = await post('/api/config', { target: t }); } catch { swSet('connect', 'fail', 'Can\'t reach the server'); swEnd(4000); return; }
   const d = await r.json().catch(() => ({}));
   if (!r.ok) { swSet('connect', 'fail', d.error || 'Connection failed'); swEnd(4000); return; }
@@ -4279,9 +4296,12 @@ function switchStream() {
   $('msgs').innerHTML = ''; renderPending([]); renderDraft(''); clearChips(); renderDialog(); updateEmpty();
   connect(); pollHealth();
 }
+// The same person's other tabs (same browser) follow a switch — through the browser's storage, not the server.
+window.addEventListener('storage', (e) => { if (e.key === TARGET_KEY && (e.newValue || '') !== myTarget) { myTarget = e.newValue || ''; switchStream(); } });
 function connect() {
   const gen = streamGen;
-  const stream = es = new EventSource('/api/stream' + (lastSeq ? `?since=${lastSeq}` : ''));
+  const qs = [lastSeq ? `since=${lastSeq}` : '', myTarget ? `target=${encodeURIComponent(myTarget)}` : ''].filter(Boolean).join('&');
+  const stream = es = new EventSource('/api/stream' + (qs ? `?${qs}` : ''));
   stream.onopen = () => { if (gen !== streamGen) return; lastSseAt = Date.now(); backoff = 1000; srvConnected = true; renderStatus(); };
   stream.onmessage = (e) => {
     lastSseAt = Date.now();
@@ -4291,6 +4311,7 @@ function connect() {
       case 'snapshot':
         if (streamTarget && d.target && d.target !== streamTarget) { switchStream(); return; }
         streamTarget = d.target || ''; youKey = d.you || youKey;
+        if (!myTarget && streamTarget) setMyTarget(streamTarget);   // first visit: keep the session we were given
         screenResync = !!d.resync;
         if ('dialogInfo' in d) dialogInfo = d.dialogInfo;
         if (health && 'dialog' in d) health.dialog = d.dialog;
@@ -4318,7 +4339,7 @@ function connect() {
       // 다이얼로그 열림/닫힘은 스트림으로 즉시 반영(health 폴은 백그라운드 탭에서 멈춘다)
       case 'dialog': if (health) health.dialog = !!d.dialog; if (!dialogBusy) { dialogInfo = d.dialog; renderStatus(); } break;
       // 같은 사람이 다른 탭·기기에서 세션을 바꿨다 → 이 탭도 따라간다
-      case 'target': if (d.user === youKey && d.target !== streamTarget) switchStream(); break;
+      case 'target': break;   // someone switched — with no identities that may be anyone: this browser keeps its own pick
       case 'evolve': refreshEvolve(); break;
       case 'prd': if ($('prdView').classList.contains('on')) refreshPrd(); break;
       case 'knowledge': if ($('knowledgeView').classList.contains('on')) refreshKnowledge(); break;

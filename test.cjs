@@ -329,6 +329,29 @@ t('R13 parseTranscript: 깜빡여 ●가 꺼진 도구 줄("  Fetch(…)")은 �
   assert.deepEqual(m3.map((x) => x.role), ['user'], 'no "(" right after the name: plain text');
 });
 
+t('dashboard.html: 이 브라우저가 고른 세션을 요청마다 밝힌다 — 신원이 없는 샌드박스에서 남의 전환에 끌려가지 않게', () => {
+  const vm = require('node:vm');
+  const html = fs.readFileSync(path.join(ROOT, 'dashboard.html'), 'utf8');
+  const src = /\nfunction withTarget\(input, init, target, origin\) \{[\s\S]*?\n\}\n/.exec(html);
+  assert.ok(src, 'withTarget not found');
+  const withTarget = vm.runInNewContext(src[0] + ';withTarget', { URL, Headers });
+  const O = 'https://p2test-ana.bommtori.kro.kr';
+  const h = (init) => init && init.headers && init.headers.get('x-ana-target');
+  assert.equal(h(withTarget('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' } }, 'p2test-ana-hsson', O)), 'p2test-ana-hsson');
+  assert.equal(withTarget('/api/chat', { method: 'POST' }, 'x', O).headers.get('content-type'), null, 'other headers untouched (none here)');
+  assert.equal(withTarget('/api/chat', { headers: { 'content-type': 'application/json' } }, 'x', O).headers.get('content-type'), 'application/json', 'kept');
+  assert.equal(h(withTarget('/api/feed?target=other', {}, 'mine', O)), undefined, 'a request that names its target keeps it');
+  assert.equal(h(withTarget('/api/x', { headers: { 'x-ana-target': 'explicit' } }, 'mine', O)), 'explicit');
+  assert.equal(withTarget('/uploads/a.png', undefined, 'mine', O), undefined, 'not /api/');
+  assert.equal(withTarget('https://ana-hub.bommtori.com/api/hub/me', undefined, 'mine', O), undefined, 'not this server');
+  assert.equal(withTarget('/api/chat', undefined, '', O), undefined, 'no pick yet: as before');
+  // wired in: fetch, the stream, the switch, and no following other people's switches
+  assert.match(html, /window\.fetch = \(input, init\) => f\(input, withTarget\(input, init, myTarget, location\.origin\)\)/);
+  assert.match(html, /myTarget \? `target=\$\{encodeURIComponent\(myTarget\)\}`/);
+  assert.match(html, /setMyTarget\(t\);   \/\/ this browser's pick/);
+  assert.match(html, /case 'target': break;/);
+});
+
 t('R12 stripSidePanel: 오른쪽 diff 패널(│…)을 열 기준으로 잘라 내고, 표는 남긴다', () => {
   const pad = (l, w = 110) => l + ' '.repeat(Math.max(0, w - srv.displayWidth(l)));
   const panel = ['─'.repeat(40), 'New file not yet staged.', 'Run `git add :/app.html` to see line counts.', '', '─'.repeat(40), 'app.html (untracked)', '─'.repeat(40), 'dashboard-api.js   +214', '', ''];

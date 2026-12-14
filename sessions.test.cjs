@@ -49,3 +49,21 @@ test('agent not on the server PATH and $SHELL missing: a login shell that exists
   assert.equal(s.tmux('has-session', '-t', '=st-ana-two'), '', 'the session is still there');
   assert.match(s.tmux('display-message', '-p', '-t', '=st-ana-two:', '#{pane_start_command}'), /^"?\/(usr\/)?bin\/(bash|sh) -lc /, 'bash (or sh), never the missing zsh');
 });
+
+test('two browsers, no identities (a sandbox): each names its own session; one switching does not move the other', { skip: !tmuxOk && 'no tmux' }, async (t) => {
+  const env = { ...process.env }; delete env.SHELL;
+  const s = await start(env);
+  t.after(s.stop);
+  s.tmux('new-session', '-d', '-s', 'st-ana-claude', 'sleep 60'); s.tmux('new-session', '-d', '-s', 'st-ana-bob', 'sleep 60');
+  const as = (target) => ({ 'content-type': 'application/json', ...(target ? { 'x-ana-target': target } : {}) });
+  // A picks st-ana-bob (as the page does: its header and the body name it)
+  let r = await fetch(s.api + '/api/config', { method: 'POST', headers: as('st-ana-bob'), body: JSON.stringify({ target: 'st-ana-bob' }) });
+  assert.equal(r.status, 200);
+  // B keeps naming st-ana-claude: its requests stay there
+  const hB = await (await fetch(s.api + '/api/health', { headers: as('st-ana-claude') })).json();
+  assert.equal(hB.target, 'st-ana-claude', 'B is not moved by A');
+  const hA = await (await fetch(s.api + '/api/health', { headers: as('st-ana-bob') })).json();
+  assert.equal(hA.target, 'st-ana-bob');
+  const qs = await (await fetch(s.api + '/api/health?target=st-ana-claude')).json();
+  assert.equal(qs.target, 'st-ana-claude', 'the stream form (?target=) works too');
+});
