@@ -139,6 +139,11 @@ test('Claude Code is recognized whether tmux shows "claude", "claude.exe" or a v
   assert.ok(isClaudeCommand('2.1.316', ''), 'a shell where claude was typed has no start command');
   assert.ok(!isClaudeCommand('node', 'exec codex'), 'Codex runs as node');
   assert.ok(!isClaudeCommand('0.46.0', 'exec codex --yolo'), 'a version-like name with a codex start command is not Claude');
+  // a sandbox's agent pane under gVisor: tmux reports the launcher, not claude
+  assert.ok(isClaudeCommand('ana-agent', 'ana-agent'), 'sandbox launcher');
+  assert.ok(isClaudeCommand('bash', '"ana-agent"'), 'launcher as the start command');
+  assert.ok(isClaudeCommand('/usr/local/bin/ana-agent', ''));
+  assert.ok(!isClaudeCommand('bash', 'my-ana-agent-tool'), 'not just any name containing it');
   assert.ok(!isClaudeCommand('zsh', ''));
 });
 

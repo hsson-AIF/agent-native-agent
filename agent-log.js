@@ -140,6 +140,9 @@ const resultText = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.filt
 function isClaudeCommand(cmd, start = '') {
   const c = String(cmd || '');
   if (/claude/i.test(c)) return true;
+  // A sandbox's agent pane runs the launcher (sandbox/agent.sh → exec claude). Under gVisor tmux cannot see the
+  // pane's foreground process and reports the pane's own command, so the pane reads as 'ana-agent' — it is Claude.
+  if (/(^|\/)ana-agent$/.test(c.trim()) || /(^|[\s/"'])ana-agent(["'\s]|$)/.test(String(start || ''))) return true;
   return /^\d+\.\d+\.\d+/.test(c) && !/\b(codex|gemini|aider)\b/i.test(String(start || ''));
 }
 
