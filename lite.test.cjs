@@ -144,6 +144,12 @@ test('Claude Code is recognized whether tmux shows "claude", "claude.exe" or a v
   assert.ok(isClaudeCommand('bash', '"ana-agent"'), 'launcher as the start command');
   assert.ok(isClaudeCommand('/usr/local/bin/ana-agent', ''));
   assert.ok(!isClaudeCommand('bash', 'my-ana-agent-tool'), 'not just any name containing it');
+  // gVisor: tmux gives no pane path — the pane process's cwd, else the session's start folder
+  const { paneCwd } = require('./agent-log.js');
+  assert.equal(paneCwd({ cwd: '/ana/x-ana', pid: '39', sessionPath: '/s' }), '/ana/x-ana', 'tmux knows it: as before');
+  assert.equal(paneCwd({ cwd: '', pid: '39', sessionPath: '/ana/hsson-todolist-ana' }, (p) => (p === '/proc/39/cwd' ? '/ana/hsson-todolist-ana' : '')), '/ana/hsson-todolist-ana', '/proc/<pane pid>/cwd');
+  assert.equal(paneCwd({ cwd: '', pid: '39', sessionPath: '/ana/hsson-todolist-ana' }, () => { throw new Error('EACCES'); }), '/ana/hsson-todolist-ana', 'empty pane path + session_path');
+  assert.equal(paneCwd({ cwd: '', pid: '', sessionPath: '' }), '', 'nothing known: empty, as before');
   assert.ok(!isClaudeCommand('zsh', ''));
 });
 

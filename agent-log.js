@@ -146,17 +146,26 @@ function isClaudeCommand(cmd, start = '') {
   return /^\d+\.\d+\.\d+/.test(c) && !/\b(codex|gemini|aider)\b/i.test(String(start || ''));
 }
 
+// The pane's working folder. Under gVisor tmux cannot see into the pane, so #{pane_current_path} is empty: then the
+// pane process's own cwd (/proc/<pid>/cwd — the launcher execs claude, so the pane pid is claude), else the
+// session's start folder (#{session_path}).
+function paneCwd({ cwd, pid, sessionPath }, readlink = (p) => require('node:fs').readlinkSync(p)) {
+  if (cwd) return cwd;
+  if (/^\d+$/.test(String(pid || ''))) { try { const c = readlink(`/proc/${pid}/cwd`); if (c) return c; } catch {} }
+  return sessionPath || '';
+}
+
 function createAgentLog({ socket = '' } = {}) {
   const logs = new Map();       // file → 파서 상태
   const where = new Map();      // target → {file, cwd, at}
 
   function tmuxInfo(target) {
     return new Promise((resolve) => {
-      const args = [...(socket ? ['-L', socket] : []), 'display-message', '-p', '-t', target, '#{pane_current_path}\t#{pane_current_command}\t#{pane_start_command}\t#{pane_pid}\t#{@ana_session_id}'];
+      const args = [...(socket ? ['-L', socket] : []), 'display-message', '-p', '-t', target, '#{pane_current_path}\t#{pane_current_command}\t#{pane_start_command}\t#{pane_pid}\t#{@ana_session_id}\t#{session_path}'];
       execFile('tmux', args, { timeout: 3000 }, (err, out) => {
         if (err) return resolve(null);
-        const [cwd, cmd, start, pid, sid] = String(out).replace(/\n$/, '').split('\t');
-        resolve({ cwd, cmd, start: start || '', pid: pid || '', sid: sid || '' });
+        const [cwd, cmd, start, pid, sid, sessionPath] = String(out).replace(/\n$/, '').split('\t');
+        resolve({ cwd: paneCwd({ cwd, pid, sessionPath }), cmd, start: start || '', pid: pid || '', sid: sid || '' });
       });
     });
   }
@@ -426,4 +435,4 @@ function createAgentLog({ socket = '' } = {}) {
   return { read, image, resolve, prefetch, update, logs, forget };
 }
 
-module.exports = { createAgentLog, isClaudeCommand, toolLabel, cleanUser, systemNotice, modelName, claudeSelectedModel, codexModelName, codexLimits, findCodexRollout, pageItems };
+module.exports = { createAgentLog, isClaudeCommand, paneCwd, toolLabel, cleanUser, systemNotice, modelName, claudeSelectedModel, codexModelName, codexLimits, findCodexRollout, pageItems };
