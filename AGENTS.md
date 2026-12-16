@@ -16,7 +16,7 @@ A new ANA has **no PRD and an empty Work tab**. The PRD is written *from* the fi
 
 ## A public app (sandboxes with an app port)
 
-When `ANA_APP_PORT` is set (`echo $ANA_APP_PORT`, 3000 on the Hub's k8s machine), this ANA can also run an app that people outside open on its own domain; the Hub sends the host names an admin listed to this port. Keep that app separate from this dashboard:
+When `ANA_APP_PORT` is set (`echo $ANA_APP_PORT`, 3000 on the Hub's k8s machine), this ANA also runs an app: what you build for people in Work, served on this port. It opens at `https://<name>-app.<sandbox domain>/` behind the Hub sign-in (the same people as this dashboard; the Hub turns it on once the app answers), and an admin can also publish it on its own public domain. Keep that app separate from this dashboard:
 
 - **Start it from `.ana/app.sh`** — a supervisor runs that file with `PORT=$ANA_APP_PORT HOST=0.0.0.0`, writes its output to `.ana/app.log`, starts it again 5 s after it dies (backing off to a minute while it keeps dying), and brings it back after the sandbox sleeps and wakes. End the script with `exec` (e.g. `exec node app/server.js`) and listen on `0.0.0.0:$PORT`. Do not start the app any other way (not in tmux, not with `&`): it would not come back.
 - **Restart it** after changing it: `kill -- -$(cat .ana/app.pid)` — it is up again in about 5 s; check with `curl -s localhost:$ANA_APP_PORT/…` and `tail .ana/app.log`. **Turn it off**: delete `.ana/app.sh`, then the same kill.

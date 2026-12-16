@@ -62,6 +62,9 @@ test('install: the rule and hooks in ~/.claude and each ~/.claude-<session>; set
     assert.deepEqual(s.hooks.PostToolUse, [{ matcher: 'Edit|Write|MultiEdit|NotebookEdit', hooks: [{ type: 'command', command: 'node /usr/local/lib/ana/ui-check.js post' }] }]);
     const md = fs.readFileSync(path.join(home, '.claude', 'CLAUDE.md'), 'utf8');
     assert.ok(md.startsWith('# my notes\n')); assert.match(md, /## Look at the screens you change/);
+    // the app address rule rides in the same managed block: what is built for people runs on $ANA_APP_PORT from .ana/app.sh
+    assert.match(md, /## What you build for people opens at its own address/);
+    assert.match(md, /\.ana\/app\.sh/); assert.match(md, /-app\./); assert.match(md, /must not call or proxy this dashboard/);
     assert.ok(fs.existsSync(path.join(home, '.claude-hsson', 'CLAUDE.md')) && fs.existsSync(path.join(home, '.claude-hsson', 'settings.json')));
     assert.equal(fs.readFileSync(path.join(home, '.claude-broken', 'settings.json'), 'utf8'), '{ not json', 'broken: untouched');
     ui.install(home, '/usr/local/lib/ana/ui-check.js');

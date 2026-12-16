@@ -63,6 +63,10 @@ const RULE = `<!-- ana:managed:start — written by the sandbox image at every s
 
 You can see your screens: \`ana-screenshot /path out.png\` (\`/\` the dashboard, \`/app\`, or \`http://localhost:$ANA_APP_PORT/\`), \`--mobile\` for a phone (390×844), \`--full\` for the whole page, \`--selector '.x'\` for one part; read the PNG. It also prints console errors and failed requests.
 Whenever you change what people see — layout, spacing, sizes, alignment, colours, a new screen — take pictures on a phone and a PC before you say it is done, look at them, fix what is off and take them again. Do not tune CSS from the code alone. Show the final picture in the chat: \`![what it shows](/absolute/path.png)\`. If you finish without looking, a hook will remind you once.
+
+## What you build for people opens at its own address (this sandbox)
+
+When \`$ANA_APP_PORT\` is set, whatever you make for people to use from this ANA's work — the \`/app\` screen, a page, a small tool — also runs as an app on \`0.0.0.0:$ANA_APP_PORT\`, started from \`.ana/app.sh\` (see "A public app" in the folder's CLAUDE.md: end it with \`exec\`, the supervisor keeps it up). It then opens at \`https://<this sandbox's name>-app.<the domain of this dashboard>/\` behind the Hub sign-in, for the same people who may open this dashboard; the Hub turns that address on by itself once your app answers. Make its root (\`/\`) the main screen, and keep \`/app\` working here too. The app must not call or proxy this dashboard (port 8809 refuses it): read this folder's data files directly, and keep one writer per file. Requests carry \`X-ANA-User\` (who is signed in). After building or changing it, check \`curl -s localhost:$ANA_APP_PORT/\`, take a picture of \`http://localhost:$ANA_APP_PORT/\`, tell the person its address, and write it in the PRD.
 <!-- ana:managed:end -->`;
 function installRule(dir) {
   const f = path.join(dir, 'CLAUDE.md');
