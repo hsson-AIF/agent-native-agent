@@ -63,10 +63,10 @@ test('install: the rule and hooks in ~/.claude and each ~/.claude-<session>; set
     const md = fs.readFileSync(path.join(home, '.claude', 'CLAUDE.md'), 'utf8');
     assert.ok(md.startsWith('# my notes\n')); assert.match(md, /## Look at the screens you change/);
     // new folders get it in their CLAUDE.md template too
-    for (const f of ['CLAUDE.md', 'AGENTS.md']) assert.match(fs.readFileSync(path.join(__dirname, f), 'utf8'), /\*\*The app alone\.\*\*[^\n]*back chip[^\n]*no ANA logo/, f);
+    for (const f of ['CLAUDE.md', 'AGENTS.md']) assert.match(fs.readFileSync(path.join(__dirname, f), 'utf8'), /\*\*The app alone\.\*\*[^\n]*back chip[^\n]*no ANA logo[^\n]*apple-touch-icon\.png/, f);
     // the app address rule rides in the same managed block: what is built for people runs on $ANA_APP_PORT from .ana/app.sh
     assert.match(md, /## What you build for people opens at its own address/);
-    assert.match(md, /\.ana\/app\.sh/); assert.match(md, /-app\./); assert.match(md, /must not call or proxy this dashboard/); assert.match(md, /no redirect to this dashboard/); assert.match(md, /no "‹ Hub · <name>" back chip/); assert.match(md, /no ANA logo/); assert.match(md, /answers 200 \(not a redirect\)/);
+    assert.match(md, /\.ana\/app\.sh/); assert.match(md, /-app\./); assert.match(md, /must not call or proxy this dashboard/); assert.match(md, /no redirect to this dashboard/); assert.match(md, /no "‹ Hub · <name>" back chip/); assert.match(md, /no ANA logo/); assert.match(md, /PNG icon at `\/apple-touch-icon\.png`/); assert.match(md, /answers 200 \(not a redirect\)/);
     assert.ok(fs.existsSync(path.join(home, '.claude-hsson', 'CLAUDE.md')) && fs.existsSync(path.join(home, '.claude-hsson', 'settings.json')));
     assert.equal(fs.readFileSync(path.join(home, '.claude-broken', 'settings.json'), 'utf8'), '{ not json', 'broken: untouched');
     ui.install(home, '/usr/local/lib/ana/ui-check.js');
