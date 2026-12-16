@@ -1032,7 +1032,7 @@ async function integration() {
       assert.equal(d.items[d.items.length - 1].text, 'echo: hello2');
     });
 
-    await ta('I11 SSE: 접속 즉시 snapshot(원장 전체) 수신', async () => {
+    await ta('I11 SSE: 접속 즉시 snapshot(원장의 최근 200개까지) 수신', async () => {
       const res = await fetch(`${api}/api/stream`);
       const reader = res.body.getReader();
       const { value } = await reader.read();
@@ -1042,6 +1042,7 @@ async function integration() {
       const snap = JSON.parse(m[1]);
       assert.equal(snap.kind, 'snapshot');
       assert.ok(Array.isArray(snap.messages) && snap.messages.length >= 16);
+      assert.equal(snap.messages.length, Math.min(snap.total, 200), 'the last 200 at most, not the whole ledger');
     });
 
     // (copy-mode 자동 해제(M4)는 격리·수동 재현으로 검증됨. 통합 테스트는 copy-mode가 세션 상태를

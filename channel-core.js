@@ -22,6 +22,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 const crypto = require('node:crypto');
+const zlib = require('node:zlib');
 
 // ---------- 순수 파서 (에이전트 프로필: Claude Code TUI v2.1.x) ----------
 
@@ -708,6 +709,48 @@ async function jsonBody(req, res, cap = 2e6) {
   return body;
 }
 
+// gzip for pages, scripts and JSON when the browser asks for it — the dashboard page is ~0.5 MB and goes out on
+// every open, over the Hub and a phone's network. Never the event stream (it must reach the page as it is written),
+// never a body already encoded, only 200s. Set up before the handler runs, so implicit headers (res.end without
+// writeHead) and piped files are covered too.
+const GZIP_TYPES = /^\s*(text\/(html|css|javascript|plain)|application\/(json|javascript)|image\/svg\+xml)\b/i;
+function gzipWhenAccepted(req, res) {
+  if (req.method === 'HEAD' || !/\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''))) return;
+  const writeHead = res.writeHead, write = res.write, end = res.end;
+  let gz = null;
+  res.writeHead = function (code, ...rest) {
+    res.writeHead = writeHead;
+    const hi = rest.findIndex((x) => x && typeof x === 'object');
+    if (hi >= 0 && Array.isArray(rest[hi])) return writeHead.call(res, code, ...rest);   // raw header list: left alone
+    const headers = hi >= 0 ? { ...rest[hi] } : {};
+    const get = (k) => { for (const [n, v] of Object.entries(headers)) if (n.toLowerCase() === k) return v; return res.getHeader(k); };
+    const type = String(get('content-type') || '');
+    if (code !== 200 || !GZIP_TYPES.test(type) || get('content-encoding')) return writeHead.call(res, code, ...rest);
+    for (const n of Object.keys(headers)) if (n.toLowerCase() === 'content-length') delete headers[n];
+    res.removeHeader('content-length');
+    headers['content-encoding'] = 'gzip';
+    headers.vary = [].concat(get('vary') || [], 'Accept-Encoding').join(', ');
+    gz = zlib.createGzip();
+    gz.on('data', (c) => write.call(res, c));
+    gz.on('end', () => end.call(res));
+    gz.on('drain', () => res.emit('drain'));
+    gz.on('error', () => res.destroy());
+    return writeHead.call(res, code, ...(hi >= 0 ? rest.map((x, i) => (i === hi ? headers : x)) : [...rest, headers]));
+  };
+  res.write = function (chunk, enc, cb) {
+    if (!res.headersSent) res.writeHead(res.statusCode);
+    return gz ? gz.write(chunk, enc, cb) : write.call(res, chunk, enc, cb);
+  };
+  res.end = function (chunk, enc, cb) {
+    if (typeof chunk === 'function') { cb = chunk; chunk = null; } else if (typeof enc === 'function') { cb = enc; enc = undefined; }
+    if (!res.headersSent) res.writeHead(res.statusCode);
+    if (!gz) return end.call(res, chunk, enc, cb);
+    if (cb) res.once('finish', cb);
+    if (chunk != null) gz.end(chunk, enc); else gz.end();
+    return res;
+  };
+}
+
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8',
@@ -736,6 +779,7 @@ function createChannelServer(opts) {
     READY_TIMEOUT = Number(process.env.ANA_READY_TIMEOUT || 5000),
   } = opts;
   const DEFAULT_TARGET = opts.TARGET;
+  const SNAPSHOT_TAIL = Number(opts.SNAPSHOT_TAIL || process.env.ANA_SNAPSHOT_TAIL || 200);
   // 세션 목록은 이 ANA의 세션(<ANA_NAME>-<yyy>)만 보여 준다. ANA_TMUX_ALL=1이면 전부.
   const ANA_NAME = opts.ANA_NAME || anaNameOf(ROOT, process.env);
   const TMUX_ALL = opts.TMUX_ALL !== undefined ? !!opts.TMUX_ALL : process.env.ANA_TMUX_ALL === '1';
@@ -1074,6 +1118,7 @@ function createChannelServer(opts) {
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, `http://localhost:${PORT}`);
     const p = url.pathname;
+    gzipWhenAccepted(req, res);
     try {
       // 이 요청이 붙을 세션 — 사람마다 자기 최근 세션(없으면 기본)을 본다
       const r = runnerFor(targetOf(req, url));
@@ -1201,7 +1246,9 @@ function createChannelServer(opts) {
         if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' });
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
         const since = Number(url.searchParams.get('since'));
-        const msgs = Number.isFinite(since) && since > 0 ? feed.filter((m) => m.seq > since) : feed;
+        // A fresh page gets the last SNAPSHOT_TAIL entries, not the whole ledger (thousands of tool results — megabytes
+        // on every open and reconnect; the chat reads older turns from the conversation log, a page at a time).
+        const msgs = Number.isFinite(since) && since > 0 ? feed.filter((m) => m.seq > since) : feed.slice(-SNAPSHOT_TAIL);
         const snap = { kind: 'snapshot', target: r.target, you: keyOf(req), session: r.lastSession ?? false, busy: r.lastBusy ?? false, spin: r.lastSpin, screen: r.lastScreen, messages: msgs, total: feed.length, pending: r.pending, draft: r.lastDraft, ready: r.lastReady, dialog: r.lastDialog, dialogInfo: r.dialogInfo };
         res.write(`data: ${JSON.stringify(snapshotExtra ? { ...snap, ...snapshotExtra() } : snap)}\n\n`);
         r.clients.add(res); r.clientUsers.set(res, keyOf(req));
@@ -1280,6 +1327,7 @@ function resolveTarget(ROOT, env) {
 }
 
 module.exports = {
+  gzipWhenAccepted,
   // 순수 함수
   displayWidth, stripSidePanel, stripBottomUI, parseTranscript, extractDraft, detectBusy, inputBoxReady, dialogOpen, parseDialog, parseOnboarding, loginUrl, strip, norm,
   writeJsonAtomic, readJsonStrict,
