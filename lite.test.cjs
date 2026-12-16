@@ -235,3 +235,24 @@ test('refreshPrd: calls while one is out share it; fresh=true fetches once more 
   release.shift()(); await new Promise((r) => setTimeout(r, 0));
   ctx.refreshPrd(); assert.equal(n, 3, 'nothing out: a new request');
 });
+
+// Claude Code's suggested next message sits dim in the input line; a plain capture reads it as typed text and
+// sending was refused until someone cleared it. suggestionOnly reads the styled capture (capture-pane -e).
+test('suggestionOnly: dim text after ❯ is a suggestion; anything typed, coloured with a 2, or outside the box is not', () => {
+  const { suggestionOnly, extractDraft } = require('./channel-core.js');
+  const rule = '\x1b[2m\x1b[38;2;136;136;136m' + '─'.repeat(60) + '\x1b[0m';
+  const box = (line) => ['● 답을 마쳤어요.', '', rule, line, rule, '  ⏵⏵ auto mode on (shift+tab to cycle)'].join('\n');
+  const plain = (s) => s.replace(/\x1b\[[0-9;:]*[A-Za-z]/g, '');
+  // as captured from a real pane (2026-12-16): the marker in the default colour, then dim text
+  const sug = box('\x1b[39m❯\xa0\x1b[2m실제 주소에서 동선 지도 뜨는지 확인했어\x1b[0m');
+  assert.equal(extractDraft(plain(sug)), '실제 주소에서 동선 지도 뜨는지 확인했어', 'a plain capture sees text');
+  assert.equal(suggestionOnly(sug), true);
+  assert.equal(suggestionOnly(box('\x1b[39m❯\xa0안녕하세요')), false, 'typed');
+  assert.equal(suggestionOnly(box('\x1b[39m❯\xa0안녕\x1b[2m하세요 제안')), false, 'typed, then the rest of a suggestion');
+  assert.equal(suggestionOnly(box('\x1b[39m❯\xa0\x1b[2m제안\x1b[22m 입력')), false, 'dim ends (22): typed');
+  assert.equal(suggestionOnly(box('\x1b[38;2;200;2;2m❯ 빨간 글')), false, 'the 2s inside a colour are not dim');
+  assert.equal(suggestionOnly(box('\x1b[39m❯\xa0')), false, 'empty: nothing to skip');
+  assert.equal(suggestionOnly('\x1b[2m어디에도 상자 없음'), false, 'no input box');
+  // a suggestion that wraps onto a second line inside the box
+  assert.equal(suggestionOnly(['', rule, '\x1b[39m❯\xa0\x1b[2m긴 제안의 첫 줄', '\x1b[2m  둘째 줄', rule].join('\n')), true);
+});

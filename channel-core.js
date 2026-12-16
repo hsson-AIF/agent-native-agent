@@ -189,6 +189,43 @@ function extractDraft(screen) {
   return draft;
 }
 
+// Claude Code shows a suggested next message in the input line, drawn dim (SGR 2) after '❯ ' — a plain capture reads
+// it as text someone typed and sending was refused ("unsent text") until a person cleared it, again after each turn.
+// suggestionOnly(styled): the input box of a capture with escapes (capture-pane -e) holds only dim text.
+// SGR parameters are read in order, so the 2 in a colour (38;2;r;g;b) is not taken for dim.
+function suggestionOnly(styled) {
+  const rows = String(styled || '').split('\n').map((raw) => {
+    const cells = []; let dim = false, i = 0;
+    while (i < raw.length) {
+      if (raw[i] === '\x1b') {
+        const m = /^\x1b\[([0-9;:]*)([A-Za-z])/.exec(raw.slice(i)) || /^\x1b[\]P_^][^\x07\x1b]*(\x07|\x1b\\)?/.exec(raw.slice(i)) || /^\x1b./.exec(raw.slice(i));
+        if (m && m[2] === 'm') {
+          const ps = m[1] === '' ? ['0'] : m[1].split(/[;:]/);
+          for (let k = 0; k < ps.length; k++) {
+            const v = Number(ps[k] || 0);
+            if (v === 38 || v === 48 || v === 58) { k += Number(ps[k + 1]) === 5 ? 2 : Number(ps[k + 1]) === 2 ? 4 : 0; continue; }
+            if (v === 0) dim = false; else if (v === 2) dim = true; else if (v === 22) dim = false;
+          }
+        }
+        i += m ? m[0].length : 1; continue;
+      }
+      const ch = String.fromCodePoint(raw.codePointAt(i)); cells.push({ ch, dim }); i += ch.length;
+    }
+    return { text: cells.map((c) => c.ch).join(''), cells };
+  });
+  const seps = []; rows.forEach((r, k) => { if (SEP_LINE(r.text)) seps.push(k); });
+  if (seps.length < 2) return false;
+  const box = rows.slice(seps[seps.length - 2] + 1, seps[seps.length - 1]);
+  if (!box.length || !/^[\s\u00A0]*[❯>]/.test(box[0].text)) return false;
+  let seen = false;
+  box.forEach((r, k) => {
+    let cells = r.cells;
+    if (k === 0) { const at = cells.findIndex((c) => c.ch === '❯' || c.ch === '>'); cells = cells.slice(at + 1); }
+    for (const c of cells) if (!/[\s\u00A0]/.test(c.ch)) { if (!c.dim) seen = 'typed'; else if (!seen) seen = true; }
+  });
+  return seen === true;
+}
+
 // 입력 박스 준비 여부(CR4 콜드스타트 게이트): 구분선 2개 + 사이에 ❯ 프롬프트 + 다이얼로그 메뉴 아님
 function inputBoxReady(screen) {
   const lines = screen.split('\n');
@@ -559,6 +596,15 @@ function createChannel(opts) {
   }
   const captureHistory = () => tmux(['capture-pane', '-p', '-t', TARGET, '-S', `-${HISTORY_LINES}`]);
   const captureScreen = () => tmux(['capture-pane', '-p', '-t', TARGET]);
+  const captureStyled = () => tmux(['capture-pane', '-e', '-p', '-t', TARGET]);
+  // What a person left in the input line — not Claude Code's dim suggestion. The styled capture only when there is
+  // something to check.
+  const draftOf = async (screen) => {
+    const d = extractDraft(screen || '');
+    if (!d) return '';
+    try { if (suggestionOnly(await captureStyled())) return ''; } catch {}
+    return d;
+  };
 
   // ---- 대화 원장 ----
   // 원장 파일의 디렉터리를 보장(TRANSCRIPT_FILE을 ./.ana/ 등 하위 경로로 지정 시 append ENOENT 방지)
@@ -656,7 +702,7 @@ function createChannel(opts) {
 
   return {
     tmux, delay, hash, paneInMode, ensureNotInCopyMode, hasSession, agentAlive,
-    captureHistory, captureScreen, feed, nextSeq, commit, rememberLoginCode, redactLoginCodes, same, sameOrGrown,
+    captureHistory, captureScreen, draftOf, feed, nextSeq, commit, rememberLoginCode, redactLoginCodes, same, sameOrGrown,
     screenFeed, matchesRunInFeed, anchorIndex, injectText, getTarget, setTarget,
   };
 }
@@ -886,7 +932,7 @@ function createChannelServer(opts) {
       }
       const sh = ch.hash(screen);
       if (sh !== lastScreenHash) { lastScreenHash = sh; lastScreen = screen; broadcast({ kind: 'screen', screen }); }
-      const draft = alive ? extractDraft(screen) : '';
+      const draft = alive ? await ch.draftOf(screen) : '';
       if (draft !== lastDraft) { lastDraft = draft; broadcast({ kind: 'draft', draft }); }
       const ready = alive ? inputBoxReady(screen) : false;
       lastReady = ready;
@@ -1202,7 +1248,7 @@ function createChannelServer(opts) {
           try {
             if (!force) {
               let screen = ''; try { screen = await captureScreen(); } catch {}
-              const draftNow = screen ? extractDraft(screen) : '';
+              const draftNow = screen ? await r.ch.draftOf(screen) : '';
               if (draftNow) return { status: 409, body: { error: 'The terminal input line has unsent text — clear it and try again', recoverable: 'ctrl-u' } };
             }
             if (!(await r.waitInputReady())) return { status: 409, body: { error: 'Agent input line is not ready (starting up or waiting on a dialog) — check the terminal' } };
@@ -1329,7 +1375,7 @@ function resolveTarget(ROOT, env) {
 module.exports = {
   gzipWhenAccepted,
   // 순수 함수
-  displayWidth, stripSidePanel, stripBottomUI, parseTranscript, extractDraft, detectBusy, inputBoxReady, dialogOpen, parseDialog, parseOnboarding, loginUrl, strip, norm,
+  displayWidth, suggestionOnly, stripSidePanel, stripBottomUI, parseTranscript, extractDraft, detectBusy, inputBoxReady, dialogOpen, parseDialog, parseOnboarding, loginUrl, strip, norm,
   writeJsonAtomic, readJsonStrict,
   // 팩토리
   createChannel, createChannelServer, resolveTarget, anaNameOf, defaultSession, isAnaSession,
