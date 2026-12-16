@@ -2009,9 +2009,14 @@ Object.keys(SUBTABS).forEach(renderSubtabs);
    에이전트가 코드·데이터·진화 기록을 읽고 쓰며(Ask the agent), 사람이 고친다(Edit). 저장할 때마다 새 판이 되고 옛 판은 History에 남는다. */
 let prdCache = { current: null, history: [] }, prdLoaded = false;
 var noPrd = false;   // PRD가 아직 없으면 입력창 안내가 '무엇을 할지 말해 주세요'(var: 부팅 중 renderStatus가 먼저 읽어도 안전)
-async function refreshPrd() {
-  try { prdCache = await getJSON('/api/prd'); } catch { return; }
-  prdLoaded = true; renderPrd(); renderWork();
+// One request at a time: calls while one is out share it (opening the page asked 2–3 times, each the whole history).
+// fresh: the PRD just changed (saved, restored, an event) — fetch once more after the one already out.
+let prdBusy = null, prdAgain = false;
+function refreshPrd(fresh) {
+  if (prdBusy) { if (fresh === true) prdAgain = true; return prdBusy; }
+  prdBusy = getJSON('/api/prd').then((d) => { prdCache = d; prdLoaded = true; renderPrd(); renderWork(); }, () => {})
+    .finally(() => { prdBusy = null; if (prdAgain) { prdAgain = false; refreshPrd(); } });
+  return prdBusy;
 }
 const prdWho = (x) => (x.source === 'agent' ? 'the agent' : x.source === 'sample' ? 'the sample' : !x.by || x.by === 'ana' ? 'you' : displayName(x.by));
 const prdLine = (x) => `v${x.v} · ${escapeHtml(fmtWhen(x.at))} · by ${escapeHtml(prdWho(x))}${x.note ? ` · ${escapeHtml(x.note)}` : ''}`;
@@ -2041,7 +2046,7 @@ $('prdForm').addEventListener('submit', async (e) => {
   const r = await post('/api/prd', { md: $('prdText').value, note: $('prdNote').value.trim() || 'Edited', source: 'person' }).catch(() => null);
   const d = r ? await r.json().catch(() => ({})) : {};
   if (!r || !r.ok) { showErr(d.error || 'Could not save the PRD'); return; }
-  toast(d.unchanged ? 'No changes' : `Saved as version ${d.v}`); closePrdForm(); refreshPrd();
+  toast(d.unchanged ? 'No changes' : `Saved as version ${d.v}`); closePrdForm(); refreshPrd(true);
 });
 $('prdHist').addEventListener('click', async (e) => {
   const b = e.target.closest('.restore'); if (!b) return;
@@ -2049,7 +2054,7 @@ $('prdHist').addEventListener('click', async (e) => {
   if (!(await confirmAsk({ title: `Restore version ${v}?`, body: 'It becomes the current PRD as a new version. Nothing is lost — the current one stays in History.', yes: 'Restore' }))) return;
   const r = await post('/api/prd', { action: 'restore', v }).catch(() => null);
   if (!r || !r.ok) { showErr('Could not restore it'); return; }
-  toast(`Version ${v} restored`); openSub('prd', 'current'); refreshPrd();
+  toast(`Version ${v} restored`); openSub('prd', 'current'); refreshPrd(true);
 });
 $('prdAsk').onclick = () => {
   const b = $('prdAsk'); b.disabled = true; const orig = b.textContent; b.textContent = 'Asking…';
@@ -4211,7 +4216,18 @@ function groupActs() {
   }
   dirty.forEach(grpSummary);
 }
-function markClip() { document.querySelectorAll('.act.toolresult:not(.expanded)').forEach((el) => { el.classList.toggle('clip', el.scrollHeight > el.clientHeight + 2); }); }
+// "⋯ more" on long tool results. Each one is measured once, when it is first laid out (a closed group's when it
+// opens): reading scrollHeight forces layout, and re-reading every result in the page on every new message froze it
+// (15 s with 2,705 results). All reads first, then the writes, so layout is worked out once.
+function markClip(root) {
+  const scope = root && root.target ? root.target : root && root.querySelectorAll ? root : document;
+  const seen = [];
+  for (const el of scope.querySelectorAll('.act.toolresult:not(.expanded):not([data-clip-seen])')) {
+    const h = el.clientHeight;
+    if (h) seen.push([el, el.scrollHeight > h + 2]);   // 0 = not laid out (in a closed group): measured when it opens
+  }
+  for (const [el, clip] of seen) { el.classList.toggle('clip', clip); el.dataset.clipSeen = '1'; }
+}
 // While the agent works, its commands and their output are steps, not conversation: one line stands for each run of
 // them ("Working · 3 steps · Bash"). The whole commands are kept — once the turn is saved they sit in the folded
 // group of steps under the reply, as before.
@@ -4341,7 +4357,7 @@ function connect() {
       // 같은 사람이 다른 탭·기기에서 세션을 바꿨다 → 이 탭도 따라간다
       case 'target': break;   // someone switched — with no identities that may be anyone: this browser keeps its own pick
       case 'evolve': refreshEvolve(); break;
-      case 'prd': if ($('prdView').classList.contains('on')) refreshPrd(); break;
+      case 'prd': if ($('prdView').classList.contains('on')) refreshPrd(true); break;
       case 'knowledge': if ($('knowledgeView').classList.contains('on')) refreshKnowledge(); break;
       case 'documents': if ($('knowledgeView').classList.contains('on')) refreshDocs(); break;
       case 'updates': refreshUpdates(); break;

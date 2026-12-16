@@ -195,3 +195,43 @@ test('agent pictures: only images, only from the agent folder or its scratchpad'
   assert.equal(await get(`target=x&path=${encodeURIComponent('/etc/passwd')}`), 403, 'images only');
   assert.equal(await get(`target=no-such-pane&path=${encodeURIComponent('/tmp/a.png')}`), 404, 'unknown agent');
 });
+
+// dashboard.html: markClip measures each tool result once (re-reading every one on every message froze the page),
+// and refreshPrd shares one request between calls.
+const pageFn = (name, end) => {
+  const s = require('node:fs').readFileSync(require('node:path').join(__dirname, 'dashboard.html'), 'utf8');
+  const i = s.indexOf(name); return s.slice(i, s.indexOf(end, i));
+};
+test('markClip: each tool result measured once; a hidden one when it shows; reads before writes', () => {
+  const log = [];
+  const el = (id, clientHeight, scrollHeight) => {
+    const e = { id, dataset: {}, cls: new Set(),
+      get clientHeight() { log.push('r' + id); return this.ch; }, get scrollHeight() { return scrollHeight; }, ch: clientHeight };
+    e.classList = { toggle: (c, on) => { log.push('w' + id); on ? e.cls.add(c) : e.cls.delete(c); } };
+    return e;
+  };
+  const els = [el(1, 100, 400), el(2, 100, 90), el(3, 0, 300)];   // 3: in a closed group
+  const document = { querySelectorAll: () => els.filter((e) => !e.dataset.clipSeen) };
+  const markClip = require('node:vm').runInNewContext(`(${pageFn('function markClip(root)', '\n}\n')}\n})`, { document });
+  markClip();
+  assert.deepEqual(log, ['r1', 'r2', 'r3', 'w1', 'w2'], 'all reads, then writes; the hidden one waits');
+  assert.ok(els[0].cls.has('clip') && !els[1].cls.has('clip'));
+  log.length = 0; markClip();
+  assert.deepEqual(log, ['r3'], 'measured ones are not read again');
+  els[2].ch = 100; log.length = 0;
+  markClip({ target: document });   // the group's toggle event
+  assert.deepEqual(log, ['r3', 'w3']); assert.ok(els[2].cls.has('clip'));
+});
+test('refreshPrd: calls while one is out share it; fresh=true fetches once more after', async () => {
+  let n = 0, release = [];
+  const ctx = { getJSON: () => { n++; return new Promise((r) => release.push(() => r({ current: { v: n }, history: [] }))); },
+    renderPrd() {}, renderWork() {}, prdCache: null, prdLoaded: false };
+  require('node:vm').runInNewContext(`${pageFn('let prdBusy = null', '\nconst prdWho')}\nthis.refreshPrd = refreshPrd;`, ctx);
+  const a = ctx.refreshPrd(), b = ctx.refreshPrd(), c = ctx.refreshPrd();
+  assert.equal(n, 1, 'three calls, one request'); assert.equal(a, b); assert.equal(b, c);
+  ctx.refreshPrd(true);
+  release.shift()(); await a; await new Promise((r) => setTimeout(r, 0));
+  assert.equal(n, 2, 'a change while it was out: one more request');
+  release.shift()(); await new Promise((r) => setTimeout(r, 0));
+  ctx.refreshPrd(); assert.equal(n, 3, 'nothing out: a new request');
+});
