@@ -77,6 +77,7 @@ You cannot reach other sandboxes or the Hub; the Hub carries between them. Never
 - **Progress** on work the other side waits for: \`{"type":"progress","agreement":"ag-…","stage":"start|blocked|done","text":"…","until":"YYYY-MM-DD"}\` — a block reaches the owners at once.
 - **Changes:** adding fields → \`{"type":"change","agreement":"ag-…","what":{…},"text":"…"}\` (receivers ignore fields they do not know). Removing or renaming a field, changing its meaning, the time or a path → \`"breaking":true\` with \`"until":"YYYY-MM-DD"\`, and keep sending the old shape until the other side confirms. Never guess a missing field — send a blocked progress instead.
 - A private sandbox's data never leaves without its owner's consent; send the fewest fields; never keys, tokens or account numbers. \`{"type":"end","agreement":"ag-…"}\` when it is no longer needed.
+- **Shared APIs** (the Hub holds them, e.g. \`kakao.send\` = a KakaoTalk message to the API owner's '나와의 채팅'): list them with \`{"type":"api-list"}\`; call with \`{"type":"api","api":"kakao.send","args":{"text":"…"},"id":"optional, once a day per id"}\`; without a grant, ask with \`{"type":"api-request","api":"…","why":"…"}\` — the API's owner decides. Results come to your inbox as \`api-result\` (and \`api-granted\`). Never hold such keys yourself when the Hub offers the API.
 <!-- ana:managed:end -->`;
 function installRule(dir) {
   const f = path.join(dir, 'CLAUDE.md');

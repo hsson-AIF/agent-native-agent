@@ -270,22 +270,26 @@ test('collab box: numbered outbox, checked sends, inbox with unnoted lines', () 
     assert.throws(() => b.send({ type: 'hello' }), /type/);
     assert.throws(() => b.send({ type: 'confirm' }), /agreement/);
     assert.throws(() => b.send([1]), /object/);
+    assert.throws(() => b.send({ type: 'api', api: 'kakao.send' }), /args/);
+    assert.throws(() => b.send({ type: 'api', api: 'nope', args: {} }), /API name/);
+    assert.strictEqual(b.send({ type: 'api', api: 'kakao.send', args: { text: '체결' } }).type, 'api', 'no agreement needed');
+    assert.strictEqual(b.send({ type: 'api-list' }).type, 'api-list');
     const a = b.send({ type: 'propose', giver: 'a-ana', receiver: 'b-ana' });
     const c = b.send({ type: 'confirm', agreement: 'ag-0123abcd' });
-    assert.deepStrictEqual([a.seq, c.seq], [1, 2]);
-    assert.deepStrictEqual(b.outbox(1).map((x) => x.type), ['confirm'], 'after a seq');
+    assert.deepStrictEqual([a.seq, c.seq], [3, 4]);
+    assert.deepStrictEqual(b.outbox(3).map((x) => x.type), ['confirm'], 'after a seq');
     assert.strictEqual(b.inbox([{ type: 'propose', agreement: 'ag-1', from: 'c-ana' }, { nope: 1 }, null]), 1, 'only messages with a type');
     let u = b.unnoted(); assert.strictEqual(u.items.length, 1);
     b.noted(u.upto); assert.strictEqual(b.unnoted().items.length, 0);
     b.inbox([{ type: 'live', agreement: 'ag-1' }]); assert.strictEqual(b.unnoted().items[0].type, 'live');
-    assert.strictEqual(b.view().outbox.length, 2);
+    assert.strictEqual(b.view().outbox.length, 4);
     assert.strictEqual((fsx.statSync(px.join(dir, 'collab', 'outbox.jsonl')).mode & 0o777).toString(8), '600');
   } finally { fsx.rmSync(dir, { recursive: true, force: true }); }
 });
 test('the managed rule carries "Working with other sandboxes"; the template too; runtime-sync carries collab-box.js', () => {
   const fsx = require('node:fs'), px = require('node:path');
   const { RULE } = require('./sandbox/ui-check.js');
-  assert.match(RULE, /## Working with other sandboxes/); assert.match(RULE, /api\/collab\/send/); assert.match(RULE, /X-ANA-Open-Path/);
+  assert.match(RULE, /## Working with other sandboxes/); assert.match(RULE, /api\/collab\/send/); assert.match(RULE, /"type":"api-request"/); assert.match(RULE, /X-ANA-Open-Path/);
   for (const f of ['CLAUDE.md', 'AGENTS.md']) assert.match(fsx.readFileSync(px.join(__dirname, f), 'utf8'), /## Working with other sandboxes/, f);
   assert.match(fsx.readFileSync(px.join(__dirname, 'sandbox', 'runtime-sync.sh'), 'utf8'), /collab-box\.js/);
 });
