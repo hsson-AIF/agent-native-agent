@@ -11,7 +11,7 @@ set -uo pipefail
 TEMPLATE=${1:?usage: runtime-sync.sh <template dir> <ANA folder>}
 DIR=${2:?usage: runtime-sync.sh <template dir> <ANA folder>}
 REV=$(cat /etc/ana-image-rev 2>/dev/null || echo unknown)
-FILES="channel-core.js server.js agent-log.js graph-index.js permission-mode.js codex-settings.js public-app-guard.js"
+FILES="channel-core.js server.js agent-log.js graph-index.js permission-mode.js codex-settings.js public-app-guard.js collab-box.js"
 
 [ -d "$DIR" ] || exit 0
 if [ -f "$DIR/.ana/runtime-pin" ]; then echo "[sandbox] runtime pinned (.ana/runtime-pin) — not synced"; exit 0; fi

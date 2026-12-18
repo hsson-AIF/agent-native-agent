@@ -24,6 +24,10 @@ When `ANA_APP_PORT` is set (`echo $ANA_APP_PORT`, 3000 on the Hub's k8s machine)
 - **It is public.** Its requests carry `X-Forwarded-For` / `X-Real-IP` with the visitor's address (use them for login rate limits), never a signed-in identity. Keep secrets (API keys) in files under `~/.config/<app>/` with mode 600, never in code, env or git. For a login, use a session cookie `__Host-…; Secure; HttpOnly; SameSite=Lax` (or stricter), hashed passwords (scrypt), per-IP and per-account attempt limits and CSRF tokens on changes; put these in the PRD when you build it.
 - **Never let it reach this dashboard** (port 8809): no proxying or fetching URLs it is given. This server refuses requests marked as public (`X-ANA-Public-App`) or sent to the public app domain anyway.
 
+## Working with other sandboxes (sandboxes)
+
+Sandboxes never reach each other; the ANA Hub carries between them and keeps one agreement per collaboration (who gives, who receives, what, when, which `/api/share/*` paths, what for, on failure, version, history). Propose, confirm, report progress and change through this ANA's collaboration box — `POST /api/collab/send` from inside the pod, read `GET /api/collab` — as the user-level rule "Working with other sandboxes" spells out. `/api/share/*` paths are the Hub's only: refuse requests that carry `X-ANA-Open-Path`. A private sandbox's data never leaves without its owner's consent.
+
 ## Seeing your screen (sandboxes)
 
 You can look at what you build: `ana-screenshot /path out.png` saves a picture of this ANA's page (`/` the dashboard, `/app`, or `http://localhost:$ANA_APP_PORT/` for a published app) and you can read the PNG. Add `--mobile` for a phone (390×844), `--full` for the whole page, `--selector '.card'` for one part, `--dark` for dark mode. It also prints the page's console errors and failed requests.

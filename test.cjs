@@ -1032,6 +1032,21 @@ async function integration() {
       assert.equal(d.items[d.items.length - 1].text, 'echo: hello2');
     });
 
+    await ta('I20 협업 함: 파드 안에서 보내고, Hub 경로로 걷고 채우고, 밖에서 온 표시는 막는다', async () => {
+      const post = (p, body, h = {}) => fetch(`${api}${p}`, { method: 'POST', headers: { 'content-type': 'application/json', ...h }, body: JSON.stringify(body) });
+      let r = await post('/api/collab/send', { type: 'propose', giver: 'x-ana', receiver: 'y-ana', name: 't' });
+      assert.equal(r.status, 200); const { seq } = await r.json(); assert.ok(seq >= 1);
+      assert.equal((await post('/api/collab/send', { type: 'oops' })).status, 400);
+      r = await fetch(`${api}/api/share/collab/outbox?after=${seq - 1}`); assert.equal(r.status, 200);
+      assert.equal((await r.json()).items[0].type, 'propose');
+      assert.equal((await fetch(`${api}/api/share/collab/outbox`, { headers: { 'x-ana-open-path': '1' } })).status, 403, 'not through an open path');
+      assert.equal((await post('/api/collab/send', { type: 'propose', giver: 'a', receiver: 'b' }, { 'x-ana-public-app': '1' })).status, 403);
+      r = await post('/api/share/collab/inbox', { v: 1, items: [{ type: 'live', agreement: 'ag-00000001', from: 'y-ana' }] });
+      assert.equal(r.status, 200); assert.equal((await r.json()).got, 1);
+      const v = await (await fetch(`${api}/api/collab`)).json();
+      assert.ok(v.inbox.some((m) => m.type === 'live')); assert.ok(v.outbox.some((m) => m.seq === seq));
+    });
+
     await ta('I11 SSE: 접속 즉시 snapshot(원장의 최근 200개까지) 수신', async () => {
       const res = await fetch(`${api}/api/stream`);
       const reader = res.body.getReader();

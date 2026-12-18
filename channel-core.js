@@ -1038,6 +1038,28 @@ function createChannelServer(opts) {
   }
 
   const defaultRunner = runnerFor(DEFAULT_TARGET);
+
+  // ---- collaboration box (Hub agreements): outbox for the Hub to collect, inbox it fills; the agent hears of new
+  // inbox lines when it is free. Hub-only paths are /api/share/*, which the Hub never lets a person's request reach.
+  const collab = require('./collab-box.js').createCollabBox(path.join(FEED_DIR, 'collab'));
+  const loopback = (req) => /^(127\.|::1$|::ffff:127\.)/.test(String((req.socket && req.socket.remoteAddress) || ''));
+  const fromOutside = (req) => req.headers['x-ana-open-path'] != null || req.headers['x-ana-public-app'] != null;
+  let collabNoting = false;
+  async function noteCollab() {
+    if (collabNoting) return; collabNoting = true;
+    try {
+      const { items, upto } = collab.unnoted();
+      if (!items.length) return;
+      const r = defaultRunner;
+      if (!r.lastReady || r.lastBusy || r.lastDraft || !(await r.ch.hasSession())) return;   // tried again on the next tick
+      const what = items.slice(-5).map((m) => `${m.type}${m.agreement ? ' ' + m.agreement : ''}${m.from ? ' from ' + m.from : ''}${m.text ? ': ' + String(m.text).slice(0, 80) : ''}`).join(' · ');
+      const msg = `[ANA-COLLAB] ${items.length} new from the Hub (${what}). Read them: curl -s localhost:${PORT}/api/collab — then act as your rule "Working with other sandboxes" says.`;
+      await r.enqueue(() => r.ch.injectText(msg));
+      collab.noted(upto);
+    } catch (e) { console.error('[ana] collab note', e.message); }
+    finally { collabNoting = false; }
+  }
+  if (!opts.testMode) setInterval(() => { noteCollab(); }, 30e3).unref();
   if (!opts.testMode) {
     setInterval(() => {
       const now = Date.now();
@@ -1172,6 +1194,29 @@ function createChannelServer(opts) {
       // 이 요청이 붙을 세션 — 사람마다 자기 최근 세션(없으면 기본)을 본다
       const r = runnerFor(targetOf(req, url));
       const { feed, hasSession, agentAlive, captureHistory, captureScreen, tmux, ensureNotInCopyMode, injectText } = r.ch;
+
+      // collaboration box — the agent (inside the pod) sends and reads; the Hub collects and fills
+      if (p === '/api/collab/send' || p === '/api/collab') {
+        if (!loopback(req) || fromOutside(req)) return sendJson(res, 403, { error: 'from inside this sandbox only' });
+        if (p === '/api/collab' && req.method === 'GET') return sendJson(res, 200, collab.view());
+        if (p === '/api/collab/send' && req.method === 'POST') {
+          if (!csrfOk(req)) return sendJson(res, 403, { error: 'forbidden (origin/content-type)' });
+          const body = await jsonBody(req, res, 64 << 10); if (!body) return;
+          try { const item = collab.send(body); return sendJson(res, 200, { ok: true, seq: item.seq }); } catch (e) { return sendJson(res, 400, { error: e.message }); }
+        }
+        return sendJson(res, 405, { error: 'method not allowed' });
+      }
+      if (p === '/api/share/collab/outbox' || p === '/api/share/collab/inbox') {
+        if (fromOutside(req)) return sendJson(res, 403, { error: 'the Hub only' });
+        if (p === '/api/share/collab/outbox' && req.method === 'GET') return sendJson(res, 200, { v: 1, items: collab.outbox(Number(url.searchParams.get('after')) || 0) });
+        if (p === '/api/share/collab/inbox' && req.method === 'POST') {
+          const body = await jsonBody(req, res, 1 << 20); if (!body) return;
+          const n = collab.inbox(body.items);
+          if (n) setTimeout(() => { noteCollab(); }, 500);
+          return sendJson(res, 200, { ok: true, got: n });
+        }
+        return sendJson(res, 405, { error: 'method not allowed' });
+      }
 
       if (p === '/api/health') {
         if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' });
