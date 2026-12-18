@@ -192,10 +192,11 @@ function extractDraft(screen) {
 // Claude Code shows a suggested next message in the input line, drawn dim (SGR 2) after '❯ ' — a plain capture reads
 // it as text someone typed and sending was refused ("unsent text") until a person cleared it, again after each turn.
 // suggestionOnly(styled): the input box of a capture with escapes (capture-pane -e) holds only dim text.
-// SGR parameters are read in order, so the 2 in a colour (38;2;r;g;b) is not taken for dim.
+// SGR parameters are read in order, so the 2 in a colour (38;2;r;g;b) is not taken for dim. The cursor cell (SGR 7) is
+// left out: in a sandbox pane Claude Code draws the suggestion's first letter under the cursor, reversed and not dim.
 function suggestionOnly(styled) {
   const rows = String(styled || '').split('\n').map((raw) => {
-    const cells = []; let dim = false, i = 0;
+    const cells = []; let dim = false, inv = false, i = 0;
     while (i < raw.length) {
       if (raw[i] === '\x1b') {
         const m = /^\x1b\[([0-9;:]*)([A-Za-z])/.exec(raw.slice(i)) || /^\x1b[\]P_^][^\x07\x1b]*(\x07|\x1b\\)?/.exec(raw.slice(i)) || /^\x1b./.exec(raw.slice(i));
@@ -204,12 +205,13 @@ function suggestionOnly(styled) {
           for (let k = 0; k < ps.length; k++) {
             const v = Number(ps[k] || 0);
             if (v === 38 || v === 48 || v === 58) { k += Number(ps[k + 1]) === 5 ? 2 : Number(ps[k + 1]) === 2 ? 4 : 0; continue; }
-            if (v === 0) dim = false; else if (v === 2) dim = true; else if (v === 22) dim = false;
+            if (v === 0) { dim = false; inv = false; } else if (v === 2) dim = true; else if (v === 22) dim = false;
+            else if (v === 7) inv = true; else if (v === 27) inv = false;
           }
         }
         i += m ? m[0].length : 1; continue;
       }
-      const ch = String.fromCodePoint(raw.codePointAt(i)); cells.push({ ch, dim }); i += ch.length;
+      const ch = String.fromCodePoint(raw.codePointAt(i)); cells.push({ ch, dim, inv }); i += ch.length;
     }
     return { text: cells.map((c) => c.ch).join(''), cells };
   });
@@ -221,7 +223,8 @@ function suggestionOnly(styled) {
   box.forEach((r, k) => {
     let cells = r.cells;
     if (k === 0) { const at = cells.findIndex((c) => c.ch === '❯' || c.ch === '>'); cells = cells.slice(at + 1); }
-    for (const c of cells) if (!/[\s\u00A0]/.test(c.ch)) { if (!c.dim) seen = 'typed'; else if (!seen) seen = true; }
+    // the cursor cell (reverse video) is drawn over the suggestion's first letter without dim — it is neither typed nor dim
+    for (const c of cells) if (!/[\s\u00A0]/.test(c.ch) && !c.inv) { if (!c.dim) seen = 'typed'; else if (!seen) seen = true; }
   });
   return seen === true;
 }

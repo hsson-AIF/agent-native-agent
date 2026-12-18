@@ -252,6 +252,10 @@ test('suggestionOnly: dim text after ❯ is a suggestion; anything typed, colour
   assert.equal(suggestionOnly(box('\x1b[39m❯\xa0\x1b[2m제안\x1b[22m 입력')), false, 'dim ends (22): typed');
   assert.equal(suggestionOnly(box('\x1b[38;2;200;2;2m❯ 빨간 글')), false, 'the 2s inside a colour are not dim');
   assert.equal(suggestionOnly(box('\x1b[39m❯\xa0')), false, 'empty: nothing to skip');
+  // as captured in a sandbox pane (invst-ana, 2026-12-18): the cursor (reverse) on the first letter, then faint
+  assert.equal(suggestionOnly(box('\x1b[39m❯\xa0\x1b[7m/\x1b[0;2m\x1b[39m\x1b[49mtmp/pane-e.txt의 ❯ 줄 보여줘')), true, 'cursor on the suggestion');
+  assert.equal(suggestionOnly(box('\x1b[39m❯\xa0안녕\x1b[7m \x1b[0m')), false, 'typed text with the cursor after it');
+  assert.equal(suggestionOnly(box('\x1b[39m❯\xa0\x1b[7m \x1b[0m')), false, 'only the cursor: nothing');
   assert.equal(suggestionOnly('\x1b[2m어디에도 상자 없음'), false, 'no input box');
   // a suggestion that wraps onto a second line inside the box
   assert.equal(suggestionOnly(['', rule, '\x1b[39m❯\xa0\x1b[2m긴 제안의 첫 줄', '\x1b[2m  둘째 줄', rule].join('\n')), true);
