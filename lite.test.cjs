@@ -293,3 +293,46 @@ test('the managed rule carries "Working with other sandboxes"; the template too;
   for (const f of ['CLAUDE.md', 'AGENTS.md']) assert.match(fsx.readFileSync(px.join(__dirname, f), 'utf8'), /## Working with other sandboxes/, f);
   assert.match(fsx.readFileSync(px.join(__dirname, 'sandbox', 'runtime-sync.sh'), 'utf8'), /collab-box\.js/);
 });
+
+// A pasted message must go in: a photo's path becomes [Image #N] (slow) — wait for it, then Enter, check, Enter again
+// if lost, and say 'not sent' if it stays; what is left is told with its grounds (never taken for a person's writing).
+test('confirmSubmit: waits for the image, resends a lost Enter, fails when the text stays', async () => {
+  const { confirmSubmit, hasImagePath } = require('./channel-core.js');
+  const run = async (screens, { attach, enterClears = (n) => true } = {}) => {
+    let i = 0, enters = 0, cur = screens[0];
+    const io = { delay: async () => {}, draft: async () => { if (i < screens.length) cur = screens[i++]; return cur; },
+      enter: async () => { enters++; if (enterClears(enters, cur)) { cur = ''; i = screens.length; } } };
+    const r = await confirmSubmit(io, { attach, settleMs: 3000, checkMs: 500 });
+    return { ...r, enters };
+  };
+  const msg = '[hyun·h@x] 1 attached file(s) — read and check these paths:\n  - /ana/x/.ana/uploads/IMG_7572.png';
+  assert.ok(hasImagePath(msg)); assert.ok(!hasImagePath('정리해 줘'));
+  // the path is still there, then turns into [Image #23]: Enter only after it settles
+  let seen = []; const io = { delay: async () => {}, draft: async () => { const s = ['', msg, msg, '[Image #23][hyun·h@x] 1 attached file(s) — read and check these paths:', '[Image #23][hyun·h@x] 1 attached file(s) — read and check these paths:'][seen.length] ?? ''; seen.push(s); return s; },
+    enter: async () => { seen.push('ENTER'); } };
+  await confirmSubmit(io, { attach: true, settleMs: 3000, checkMs: 250 });
+  assert.strictEqual(seen.indexOf('ENTER'), 5, 'after the [Image #N] line held still');
+  // a lost first Enter: the second one sends it
+  let r = await run(['남은 글'], { enterClears: (n) => n >= 2 });
+  assert.deepStrictEqual([r.ok, r.tries, r.enters], [true, 2, 2]);
+  // stays after three Enters: not sent, with what is left
+  r = await run(['남은 글'], { enterClears: () => false });
+  assert.deepStrictEqual([r.ok, r.tries, r.left], [false, 3, '남은 글']);
+  // no image: one Enter, gone
+  r = await run(['정리해 줘']); assert.deepStrictEqual([r.ok, r.enters], [true, 1]);
+  // only this message counts: other text left in the line is not this send failing
+  const io2 = { delay: async () => {}, draft: async () => '다른 글이 화면에 고정', enter: async () => {} };
+  assert.strictEqual((await confirmSubmit(io2, { text: 'forced-msg', checkMs: 250 })).ok, true);
+  const io3 = { delay: async () => {}, draft: async () => '[Image #2][a·b] 1 attached file(s) — read', enter: async () => {} };
+  assert.strictEqual((await confirmSubmit(io3, { text: '[a·b] 1 attached file(s) — read\n  - /x/y.png', checkMs: 250 })).ok, false, 'the same message, the path now [Image #N]');
+});
+test('classifyDraft: an unsent earlier message (same words, [Image #N] for paths, prefix aside), or neither — with grounds', () => {
+  const { classifyDraft } = require('./channel-core.js');
+  const at = Date.parse('2026-12-19T07:19:04Z');
+  const last = { text: '[hyun0547·hyun0547@gmail.com] 1 attached file(s) — read and check these paths:\n  - /ana/hsson-todolist-ana/.ana/uploads/20261219071904-0aa698-IMG_7572.png', at, attachments: 1 };
+  let c = classifyDraft('[Image #23][hyun0547·hyun0547@gmail.com] 1 attached file(s) — read and check these paths:\n  -', last, at + 3600e3);
+  assert.strictEqual(c.kind, 'unsent'); assert.strictEqual(c.attachments, 1); assert.match(c.evidence, /same words/);
+  c = classifyDraft('전혀 다른 글', last, at + 3600e3); assert.strictEqual(c.kind, 'unknown'); assert.match(c.evidence, /not a dim suggestion/);
+  assert.strictEqual(classifyDraft('[Image #23] 1 attached file(s)', last, at + 2 * 86400e3).kind, 'unknown', 'a day later it is not taken for that message');
+  assert.strictEqual(classifyDraft('아무 글', null).kind, 'unknown');
+});

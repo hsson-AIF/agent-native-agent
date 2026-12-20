@@ -1309,6 +1309,7 @@ async function integration() {
       assert.equal(r.status, 409, `draft 있을 때 409 기대, 실제 ${r.status}`);
       const e = await r.json().catch(() => ({}));
       assert.ok(/unsent text/.test(e.error || ''), `draft 가드 메시지 기대: ${JSON.stringify(e)}`);
+      assert.equal(e.draftKind, 'unknown', '제안 글도, 여기서 넣은 메시지도 아님 — 근거와 함께'); assert.ok(e.evidence);
       assert.equal(e.recoverable, 'ctrl-u', 'recoverable 힌트 제공(프론트 자동 재전송 근거)');
     });
 

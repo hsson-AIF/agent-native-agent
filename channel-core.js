@@ -229,6 +229,51 @@ function suggestionOnly(styled) {
   return seen === true;
 }
 
+// ---- did a paste go in? (a photo's path is turned into [Image #N] by Claude Code, which takes a while) ----
+// A message with an image path: wait until the input line stops changing and no path is left (up to 5 s), not a fixed
+// 150 ms — an Enter sent while the image is being read is lost. Then Enter, and look: the input line empty (or only
+// Claude Code's dim suggestion — io.draft() leaves it out) means it went; else Enter again, twice at most; still there
+// = not sent, said so (never recorded as sent). io: { draft: async () => text left in the input line, enter, delay }.
+const IMG_PATH_RE = /(^|\s)\/[^\s]+\.(png|jpe?g|gif|webp|heic|bmp|tiff?)(?=\s|$)/i;
+const hasImagePath = (t) => IMG_PATH_RE.test(String(t || ''));
+// the same words, with [Image #N] for paths and the sender prefix aside
+const normDraft = (x) => String(x || '').replace(/\[Image #\d+\]/g, ' ').replace(new RegExp(IMG_PATH_RE.source, 'gi'), ' ').replace(/^\s*\[[^\]]*\]\s*/, '').replace(/\s+/g, ' ').trim();
+const sameMessage = (draft, text) => { const a = normDraft(draft), b = normDraft(text); return !!(a && b && (b.startsWith(a.slice(0, 40)) || a.startsWith(b.slice(0, 40)))); };
+async function confirmSubmit(io, { attach = false, text = null, settleMs = 5000, checkMs = 1500, retries = 2 } = {}) {
+  // left over = this very message still there (other text in the line is not this message's failure)
+  const mine = (d) => !!d && (text == null || sameMessage(d, text));
+  if (attach) {
+    let prev = null;
+    for (let t = 0; t < settleMs; t += 200) {
+      await io.delay(200);
+      const d = await io.draft();
+      if (d && d === prev && !hasImagePath(d)) break;
+      prev = d;
+    }
+  } else await io.delay(150);
+  let left = '';
+  for (let tries = 1; tries <= retries + 1; tries++) {
+    await io.enter();
+    for (let t = 0; t < checkMs; t += 250) {
+      await io.delay(250);
+      left = await io.draft();
+      if (!mine(left)) return { ok: true, tries };
+    }
+  }
+  return { ok: false, tries: retries + 1, left };
+}
+// What is left in the input line, said with its grounds — the person never types in the terminal, so it is never
+// taken for their writing: a message this server put there and could not send (the same words, [Image #N] for
+// paths, the sender prefix aside), or neither. (A dim suggestion never gets here: draftOf leaves it out.)
+function classifyDraft(draft, last, now = Date.now()) {
+  if (last && now - last.at < 86400e3 && sameMessage(draft, last.text)) {
+    const t = new Date(last.at), hm = `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
+    return { kind: 'unsent', at: new Date(last.at).toISOString(), attachments: last.attachments || 0,
+      evidence: `the same words as the message put in at ${hm}${last.attachments ? ` with ${last.attachments} attachment(s)` : ''}, which did not go through` };
+  }
+  return { kind: 'unknown', evidence: last ? 'not a dim suggestion, and not the last message put in from here' : 'not a dim suggestion, and nothing was put in from here recently' };
+}
+
 // 입력 박스 준비 여부(CR4 콜드스타트 게이트): 구분선 2개 + 사이에 ❯ 프롬프트 + 다이얼로그 메뉴 아님
 function inputBoxReady(screen) {
   const lines = screen.split('\n');
@@ -696,11 +741,13 @@ function createChannel(opts) {
     const buf = `ana-chat-${crypto.randomUUID()}`;
     await tmux(['load-buffer', '-b', buf, '-'], body);
     await tmux(['paste-buffer', '-p', '-d', '-b', buf, '-t', TARGET]); // -d가 버퍼 삭제(delete-buffer 불필요)
-    if (submit) {
-      await delay(150);
-      await ensureNotInCopyMode(); // T14: Enter 직전 재확인(그사이 copy-mode 진입 방지)
-      await tmux(['send-keys', '-t', TARGET, 'Enter']);
-    }
+    if (!submit) return { ok: true };
+    // Enter, then check it went (see confirmSubmit): a photo path is waited for, a lost Enter sent again, a failure told
+    return confirmSubmit({
+      delay,
+      draft: async () => { try { return await draftOf(await captureScreen()); } catch { return ''; } },
+      enter: async () => { await ensureNotInCopyMode(); await tmux(['send-keys', '-t', TARGET, 'Enter']); },   // T14: Enter 직전 재확인
+    }, { attach: hasImagePath(body), text: body });
   }
 
   return {
@@ -1297,11 +1344,20 @@ function createChannelServer(opts) {
             if (!force) {
               let screen = ''; try { screen = await captureScreen(); } catch {}
               const draftNow = screen ? await r.ch.draftOf(screen) : '';
-              if (draftNow) return { status: 409, body: { error: 'The terminal input line has unsent text — clear it and try again', recoverable: 'ctrl-u' } };
+              if (draftNow) {
+                const c = classifyDraft(draftNow, r.lastInjected);
+                return { status: 409, body: { error: c.kind === 'unsent'
+                  ? `The terminal input line has unsent text: a message put in at ${c.at.slice(11, 16)}Z${c.attachments ? ` (${c.attachments} attachment(s))` : ''} that did not go through — send it: Enter, or clear it: Ctrl-U`
+                  : 'The terminal input line has unsent text that is neither a dim suggestion nor a message put in from here — look at the terminal, or clear it: Ctrl-U',
+                  recoverable: c.kind === 'unsent' ? ['enter', 'ctrl-u'] : 'ctrl-u', draftKind: c.kind, evidence: c.evidence, previous: c.kind === 'unsent' ? { at: c.at, attachments: c.attachments } : undefined } };
+              }
             }
             if (!(await r.waitInputReady())) return { status: 409, body: { error: 'Agent input line is not ready (starting up or waiting on a dialog) — check the terminal' } };
-            await injectText(outText, submit, force); // force면 주입 전 Ctrl-u로 입력창 비움
-            return { status: 200, body: { ok: true } };
+            const sent = await injectText(outText, submit, force); // force면 주입 전 Ctrl-u로 입력창 비움
+            const attachments = (outText.match(new RegExp(IMG_PATH_RE.source, 'gi')) || []).length;
+            r.lastInjected = { text: outText, at: Date.now(), attachments, ok: !!(sent && sent.ok) };
+            if (sent && !sent.ok) return { status: 502, body: { error: `Not sent — the message is still in the agent's input line after ${sent.tries} Enter(s)${attachments ? ' (a photo was being attached)' : ''}. Resend clears it and tries again.`, notSent: true } };
+            return { status: 200, body: { ok: true, tries: sent ? sent.tries : 1 } };
           } catch (e) { return { status: 500, body: { error: `injection failed: ${e && e.message}` } }; }
         });
         if (outcome.status === 200) { try { if (typeof onChat === 'function') onChat(req, text); } catch {} }
@@ -1423,7 +1479,7 @@ function resolveTarget(ROOT, env) {
 module.exports = {
   gzipWhenAccepted,
   // 순수 함수
-  displayWidth, suggestionOnly, stripSidePanel, stripBottomUI, parseTranscript, extractDraft, detectBusy, inputBoxReady, dialogOpen, parseDialog, parseOnboarding, loginUrl, strip, norm,
+  displayWidth, suggestionOnly, confirmSubmit, classifyDraft, hasImagePath, stripSidePanel, stripBottomUI, parseTranscript, extractDraft, detectBusy, inputBoxReady, dialogOpen, parseDialog, parseOnboarding, loginUrl, strip, norm,
   writeJsonAtomic, readJsonStrict,
   // 팩토리
   createChannel, createChannelServer, resolveTarget, anaNameOf, defaultSession, isAnaSession,
