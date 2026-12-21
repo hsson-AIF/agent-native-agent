@@ -31,6 +31,7 @@ RUN cd /opt/ana-template && su node -s /bin/sh -c 'npm ci --no-audit --no-fund &
 COPY sandbox/netguard.sh /usr/local/bin/ana-netguard
 COPY sandbox/entrypoint.sh /usr/local/bin/ana-entrypoint
 COPY sandbox/agent.sh /usr/local/bin/ana-agent
+COPY sandbox/restore-sessions.sh /usr/local/bin/ana-restore-sessions
 COPY sandbox/app-supervisor.sh /usr/local/bin/ana-app-supervisor
 COPY sandbox/runtime-sync.sh /usr/local/bin/ana-runtime-sync
 # The source commit this image is built from (docker build --build-arg ANA_REV=…); the runtime sync and the Hub show it.
@@ -41,7 +42,7 @@ RUN echo "$ANA_REV" > /etc/ana-image-rev
 # The public-app guard the entrypoint preloads into the ANA server (independent of the ANA folder's copy).
 COPY public-app-guard.js sandbox/public-app-preload.js sandbox/screenshot.js sandbox/ui-check.js /usr/local/lib/ana/
 COPY sandbox/screenshot.sh /usr/local/bin/ana-screenshot
-RUN chmod 755 /usr/local/bin/ana-netguard /usr/local/bin/ana-entrypoint /usr/local/bin/ana-agent /usr/local/bin/ana-app-supervisor /usr/local/bin/ana-runtime-sync /usr/local/bin/ana-screenshot \
+RUN chmod 755 /usr/local/bin/ana-netguard /usr/local/bin/ana-entrypoint /usr/local/bin/ana-agent /usr/local/bin/ana-restore-sessions /usr/local/bin/ana-app-supervisor /usr/local/bin/ana-runtime-sync /usr/local/bin/ana-screenshot \
  && mkdir -p /ana && chown node:node /ana
 
 # Starts as root only to set the network guard inside the container's own network namespace,

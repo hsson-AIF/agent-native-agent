@@ -5,6 +5,6 @@ set -euo pipefail
 export DISABLE_AUTOUPDATER=1
 key=$(node -p 'process.cwd().replace(/[^A-Za-z0-9]/g, "-")')
 shopt -s nullglob
-history=("$HOME/.claude/projects/$key/"*.jsonl)
+history=("${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$key/"*.jsonl)   # a restored session: its own Claude folder
 if [ "${#history[@]}" -gt 0 ]; then exec claude --continue; fi
 exec claude
