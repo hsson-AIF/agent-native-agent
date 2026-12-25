@@ -5203,7 +5203,7 @@ function selectedText() {
 }
 $('main').addEventListener('click', (e) => {
   if (!document.body.classList.contains('ana-mode')) return;
-  if (e.target.closest('button, .chk')) return;    // 삭제/추가 버튼·체크박스는 컨트롤(칩 아님)
+  if (e.target.closest('button, .chk, input, textarea, select, label, option, [contenteditable="true"]')) return;    // 버튼·체크박스·입력칸·고르기는 컨트롤(칩 아님) — 입력하려고 누른 칸이 채팅을 열지 않게
   if (selectedText().trim()) return;               // 드래그로 텍스트를 선택한 경우는 mouseup(선택)이 처리
   // 여러 셀렉터가 겹치면 가장 안쪽 요소를 고른다(스캔으로 등록된 바깥 요소가 안쪽 대상을 가리지 않게)
   let best = null;
