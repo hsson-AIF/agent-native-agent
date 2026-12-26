@@ -7,7 +7,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const TYPES = ['propose', 'reply', 'confirm', 'ack', 'progress', 'change', 'end', 'api', 'api-request', 'api-list'];   // api*: the Hub's shared APIs, no agreement
+const TYPES = ['propose', 'reply', 'confirm', 'ack', 'progress', 'change', 'changed', 'end', 'api', 'api-request', 'api-list'];   // api*: the Hub's shared APIs, no agreement; changed: the giver's data changed (an agreement 'on change')
 const MAX_LINE = 16 << 10, KEEP = 500;
 
 function createCollabBox(dir) {

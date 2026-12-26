@@ -1037,6 +1037,8 @@ async function integration() {
       let r = await post('/api/collab/send', { type: 'propose', giver: 'x-ana', receiver: 'y-ana', name: 't' });
       assert.equal(r.status, 200); const { seq } = await r.json(); assert.ok(seq >= 1);
       assert.equal((await post('/api/collab/send', { type: 'oops' })).status, 400);
+      assert.equal((await post('/api/collab/send', { type: 'changed', agreement: 'ag-0123abcd' })).status, 200, 'changed: the giver tells the Hub its data changed');
+      assert.equal((await post('/api/collab/send', { type: 'changed' })).status, 400, 'changed needs the agreement');
       r = await fetch(`${api}/api/share/collab/outbox?after=${seq - 1}`); assert.equal(r.status, 200);
       assert.equal((await r.json()).items[0].type, 'propose');
       assert.equal((await fetch(`${api}/api/share/collab/outbox`, { headers: { 'x-ana-open-path': '1' } })).status, 403, 'not through an open path');
