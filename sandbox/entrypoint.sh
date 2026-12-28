@@ -61,6 +61,8 @@ if ! tmux has-session -t "=$TMUX_SESSION" 2>/dev/null; then
 fi
 # 2b. The chat sessions made with "+ New session" come back too (their Claude folders stay on the home disk).
 ana-restore-sessions "$NAME" "$DIR" || echo "[sandbox] sessions not brought back" >&2
+# 2c. Claude Code's one-time auto-compact question would hold the agent with nobody there — answered for the first minutes.
+ana-answer-autocompact &
 
 # 3. The app (Hub P2): with an app port, a supervisor keeps <ANA folder>/.ana/app.sh running on 0.0.0.0:$ANA_APP_PORT
 # and starts it again when it dies — so a new pod (sleep → wake, OOM) brings the app back by itself.

@@ -96,6 +96,9 @@ function installHooks(dir, self) {
   const put = (event, entry) => { const l = Array.isArray(h[event]) ? h[event].filter((e) => !ours(e)) : []; l.push(entry); h[event] = l; };
   put('PostToolUse', { matcher: 'Edit|Write|MultiEdit|NotebookEdit', hooks: [{ type: 'command', command: `node ${self} post` }] });
   put('Stop', { hooks: [{ type: 'command', command: `node ${self} stop` }] });
+  // Compact near 400k tokens unless a size was chosen (here, or per model by /autocompact): said up front, Claude Code
+  // need not ask at the start (answer-autocompact.sh).
+  if (c.autoCompactWindow === undefined && !Object.values(c.modelSettings || {}).some((m) => m && m.autoCompactWindow !== undefined)) c.autoCompactWindow = 400000;
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(f + '.tmp', JSON.stringify(c, null, 2)); fs.renameSync(f + '.tmp', f);
   return true;

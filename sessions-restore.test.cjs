@@ -44,3 +44,21 @@ test('wired in: the entrypoint runs it after the default session; the image carr
   const df = fs.readFileSync(path.join(__dirname, 'sandbox', 'Dockerfile'), 'utf8');
   assert.match(df, /COPY sandbox\/restore-sessions\.sh \/usr\/local\/bin\/ana-restore-sessions/); assert.match(df, /chmod 755[^\n]*ana-restore-sessions/);
 });
+
+test('answer-autocompact: Enter only on the auto-compact question with "Apply (all models)" under the cursor', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'compact-')), bin = path.join(tmp, 'bin'), log = path.join(tmp, 'keys.log');
+  try {
+    fs.mkdirSync(bin, { recursive: true });
+    const ask = (cur, tail = '') => ['● an answer', '─'.repeat(40), '  Autocompact now defaults to 400k tokens', '',
+      '  Auto will now compact near 400k tokens instead of 1M. You can change the', '  threshold at any time with /autocompact.', '',
+      ...['Apply (all models)', 'Apply (Opus 5.5 only)', 'Keep 1M'].map((o, i) => `  ${i === cur ? '❯' : ' '} ${o}`), '', '  enter to confirm · esc to close', tail].join('\n');
+    const screens = { 1: ask(0), 2: ask(2), 3: ask(0, '─────\n❯ typing\n─────\n  ⏵⏵ auto mode on'), 4: ' Do you want to proceed?\n ❯ 1. Yes\n   2. No\n enter to confirm · esc to close', 5: '' };
+    for (const [k, v] of Object.entries(screens)) fs.writeFileSync(path.join(tmp, `s${k}`), v);
+    fakeBin(bin, 'tmux', `case "$1" in list-panes) printf '%%%s\\n' 1 2 3 4 5;; capture-pane) cat ${tmp}/s\${4#%};; send-keys) echo "$*" >> ${log}; : > ${tmp}/s\${3#%};; esac`);
+    const out = execFileSync('bash', [path.join(__dirname, 'sandbox', 'answer-autocompact.sh'), '2', '1'], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, encoding: 'utf8' });
+    assert.equal(fs.readFileSync(log, 'utf8'), 'send-keys -t %1 Enter\n', 'only the question, once');
+    assert.match(out, /near 400k tokens \(pane %1\)/);
+    const ep = fs.readFileSync(path.join(__dirname, 'sandbox', 'entrypoint.sh'), 'utf8'), df = fs.readFileSync(path.join(__dirname, 'sandbox', 'Dockerfile'), 'utf8');
+    assert.match(ep, /^ana-answer-autocompact &$/m); assert.match(df, /COPY sandbox\/answer-autocompact\.sh \/usr\/local\/bin\/ana-answer-autocompact/);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});

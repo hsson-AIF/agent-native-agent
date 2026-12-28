@@ -75,6 +75,12 @@ test('install: the rule and hooks in ~/.claude and each ~/.claude-<session>; set
     const s2 = JSON.parse(fs.readFileSync(path.join(home, '.claude', 'settings.json'), 'utf8'));
     assert.equal(s2.hooks.Stop.length, 2); assert.equal(s2.hooks.PostToolUse.length, 1, 'twice = once');
     assert.equal((fs.readFileSync(path.join(home, '.claude', 'CLAUDE.md'), 'utf8').match(/ana:managed:start/g) || []).length, 1);
+    // compact near 400k tokens unless a size was chosen — a chosen one (top level, or per model by /autocompact) stays
+    assert.equal(s2.autoCompactWindow, 400000);
+    const chosen = (c) => { const f = path.join(home, '.claude', 'settings.json'); fs.writeFileSync(f, JSON.stringify(c)); ui.install(home, '/usr/local/lib/ana/ui-check.js'); return JSON.parse(fs.readFileSync(f, 'utf8')).autoCompactWindow; };
+    assert.equal(chosen({ autoCompactWindow: 1000000 }), 1000000);
+    assert.equal(chosen({ modelSettings: { 'claude-opus-5-5': { autoCompactWindow: 'auto' } } }), undefined);
+    assert.equal(chosen({ modelSettings: { 'claude-opus-5-5': { effort: 'high' } } }), 400000);
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
 
