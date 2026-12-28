@@ -626,6 +626,32 @@ t('D10 parseDialog: AskUserQuestion(단일·다중·Submit 커서·검토·직�
   assert.equal(srv.parseDialog('⏺ plain answer\n' + bar + '\n❯ \n' + bar), null);
 });
 
+t('D10b parseDialog: 다시 그려진 질문 창(Claude Code 2.1.352 실측) — 탭·Next·직접 입력·검토', () => {
+  const S = (a) => a.join('\n'), bar = '─'.repeat(60);
+  const multiAt = (cur) => S(['❯ ask me', '', bar, '  Ask  Fruit ✔   Size   Submit', '', '  Which fruits?', '',
+    '    1. [✔] Apple', '           red', '    2. [ ] Pear', '           green', `  ${cur === 3 ? '❯' : ' '} 3. [✔] 키위`, `  ${cur === 'next' ? '❯' : ' '}    Next`, '',
+    '  ↑/↓ to navigate · enter to confirm · esc to cancel']);
+  const m = srv.parseDialog(multiAt('next'));
+  assert.equal(m.kind, 'question'); assert.equal(m.title, 'Which fruits?'); assert.equal(m.multi, true);
+  assert.deepEqual(m.tabs, [{ label: 'Fruit', done: true }, { label: 'Size', done: false }]);
+  assert.deepEqual(m.submit, { cur: true }, 'Next = 이 질문 제출');
+  assert.deepEqual(m.options.map((o) => [o.n, o.label, o.desc, o.checked, o.other]), [[1, 'Apple', 'red', true, false], [2, 'Pear', 'green', false, false], [3, '키위', '', true, true]]);
+  assert.deepEqual(srv.parseDialog(multiAt(3)).submit, { cur: false });
+  for (const c of [3, 'next']) assert.equal(srv.dialogOpen(multiAt(c)), true);
+  const one = srv.parseDialog(S([bar, '  Ask · Fruit', '', '  Which fruit?', '', '  ❯ 1. Apple ✔', '       red', '    2. Pear', '       green', '    3. Type something else', '',
+    '  ↑/↓ to navigate · enter to select · esc to cancel']));
+  assert.equal(one.kind, 'question'); assert.equal(one.title, 'Which fruit?'); assert.equal(one.submit, null);
+  assert.deepEqual(one.tabs, [{ label: 'Fruit', done: false }]);
+  assert.deepEqual(one.options.map((o) => [o.label, o.other]), [['Apple', false], ['Pear', false], ['Type something', true]]);
+  const rev = srv.parseDialog(S([bar, '  Ask  Fruit ✔   Size ✔   Submit', '', '  Fruit:  Apple, Pear', '  Size:   Small', '', '  ❯ 1. Submit answers', '    2. Cancel', '',
+    '  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel']));
+  assert.deepEqual(rev.review, [{ q: 'Fruit', a: 'Apple, Pear' }, { q: 'Size', a: 'Small' }]);
+  assert.deepEqual(rev.options.map((o) => [o.label, o.other]), [['Submit answers', false], ['Cancel', false]]);
+  // 권한 메뉴는 그대로 메뉴(직접 입력 없음)
+  const perm = srv.parseDialog(S([bar, ' Bash command', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' tab to amend · esc to cancel']));
+  assert.equal(perm.kind, 'menu'); assert.ok(!perm.options.some((o) => o.other));
+});
+
 t('D11 Codex dialog: selected option stays a button; footer is not an option description', () => {
   for (const cursor of ['›', '❯', '>']) {
     for (const selected of [1, 2]) {

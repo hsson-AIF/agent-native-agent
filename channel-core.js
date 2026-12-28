@@ -437,6 +437,14 @@ function dialogOpen(screen) {
 //     4. [ ] Type something                   (직접 입력) / 5. Chat about this
 //        Submit                               (다중 선택 제출 행 — 번호 없음)
 //   Enter to select · Tab/Arrow keys to navigate · Esc to cancel
+// 2.1.35x에서 다시 그려진 질문 창(ask): 구분 기호 없는 탭 줄, 'Next' 행, 'Chat about this' 없음, 마지막 번호가 늘 직접 입력
+//   Ask · Fruit                               (질문 1개)
+//   Ask  Fruit ✔   Size   Submit             (여러 개 — ✔=답함)
+//     3. [ ] Type something else
+//   ❯    Next                                 (다중 선택: 다음 질문으로)
+//   검토: "Fruit:  Apple, Pear" + "❯ 1. Submit answers  2. Cancel"
+const DLG_ASK = /^Ask(?: · \S.*|\s{2,}\S.*\s{2,}Submit)$/;
+const DLG_NEXT = /^(?:[❯›»>]\s{2,})?Next$/;   // 입력줄에 쓴 '❯ Next'(한 칸)와 구별
 // 검토 화면: "Review your answers" + "● 질문" / "→ 답" + "❯ 1. Submit answers  2. Cancel"
 const DLG_OPT = /^(\s*)([❯›»>]?)\s*(\d{1,2})\.\s+(.*)$/;
 const DLG_FOOT = /Enter (?:to )?(select|confirm|continue)|to navigate|Esc (?:to )?(cancel|(?:go )?back)|ctrl\+g to edit/i;
@@ -506,6 +514,13 @@ function parseDialog(screen) {
   let lastBar = false;
   for (const l of head) {
     const t = l.trim();
+    if (!out.ask && !body.length && DLG_ASK.test(t)) {
+      out.ask = true;
+      for (const x of t.replace(/^Ask(?: ·)?\s+/, '').split(/\s{2,}/)) if (x !== 'Submit') out.tabs.push({ label: x.replace(/\s*✔$/, ''), done: /✔$/.test(x) });
+      continue;
+    }
+    const ans = out.ask && /^\s*[❯›»>]?\s*1\.\s+Submit answers$/.test(L[first]) && t.match(/^(.+?):\s{2,}(.+)$/);
+    if (ans) { out.review.push({ q: ans[1], a: ans[2] }); continue; }
     if (/[☐☒]/.test(t) && /(^←|→$|✔\s*Submit)/.test(t)) {
       const re = /([☐☒✔])\s+(.+?)(?=\s{2,}[☐☒✔→]|\s*→\s*$|$)/g; let m;
       while ((m = re.exec(t.replace(/^←\s*/, '')))) {
@@ -538,11 +553,13 @@ function parseDialog(screen) {
       let label = m[4].trim(), checked = null;
       const cb = label.match(/^\[([ ✔✓xX])\]\s*(.*)$/);
       if (cb) { checked = cb[1] !== ' '; label = cb[2]; out.multi = true; }
+      else if (out.ask) label = label.replace(/\s+✔$/, '');   // 앞서 고른 답 표시
+      if (out.ask) label = label.replace(/^Type something else$/, 'Type something');   // 대시보드가 빈 칸으로 아는 이름
       out.options.push({ n: Number(m[3]), label, desc: '', cur: m[2] !== '', checked,
         other: /^Type something\.?$/i.test(label), chat: /^Chat about this/i.test(label) });
       continue;
     }
-    if (/^[❯›»>]?\s*Submit$/.test(t)) { out.submit = { cur: /^[❯›»>]/.test(t) }; continue; }
+    if (/^[❯›»>]?\s*Submit$/.test(t) || (out.ask && DLG_NEXT.test(t))) { out.submit = { cur: /^[❯›»>]/.test(t) }; continue; }
     if (/^[❯›»>]?\s*Chat about this$/.test(t) && out.options.length) {   // 미리보기 질문에선 번호 없이 구분선 아래에 있다
       out.options.push({ n: out.options[out.options.length - 1].n + 1, label: 'Chat about this', desc: '', cur: /^[❯›»>]/.test(t), checked: null,
         other: false, chat: true, nokey: true });
@@ -556,13 +573,15 @@ function parseDialog(screen) {
   // 직접 입력 칸에 글자를 치면 라벨이 입력값으로 바뀐다 — "Chat about this" 바로 앞 옵션을 직접 입력으로 본다.
   const chatIdx = out.options.findIndex((o) => o.chat);
   if (chatIdx > 0 && !out.options[chatIdx].nokey && !out.options.some((o) => o.other)) out.options[chatIdx - 1].other = true;   // 미리보기 질문(번호 없는 Chat 행)엔 직접 입력 칸이 없다
+  // ask 창은 Chat 행이 없다 — 검토 화면이 아니면 마지막 번호가 직접 입력(글자를 치면 라벨이 그 글로 바뀐다)
+  if (out.ask && !out.review.length) out.options[out.options.length - 1].other = true;
   out.title = body.length ? body[body.length - 1] : '';
   out.intro = body.slice(0, -1).join('\n');
   if (out.title === 'Select login method:') {
     out.kind = 'onboarding'; out.stage = 'login-method';
     out.intro = body.filter(t => /^Claude Code can be used/.test(t)).join(' ');
   }
-  if (out.tabs.length || out.review.length || out.options.some((o) => o.other || o.chat)) out.kind = 'question';
+  if (out.ask || out.tabs.length || out.review.length || out.options.some((o) => o.other || o.chat)) out.kind = 'question';
   return out;
 }
 
@@ -1220,7 +1239,8 @@ function createChannelServer(opts) {
       const opt = cur.options.find((o) => o.n === n);
       if (!opt) return { status: 400, error: `no option ${body.n}` };
       const text = typeof body.text === 'string' ? body.text.replace(/[\r\n]+/g, ' ').trim().slice(0, 2000) : '';
-      const useArrows = cur.navigation === 'arrows' || n > 9 || opt.nokey || !!cur.preview;   // 번호 없는 행(Chat about this)·미리보기 질문(숫자는 커서만 옮긴다)은 화살표+Enter로
+      const useArrows = cur.navigation === 'arrows' || n > 9 || opt.nokey || !!cur.preview
+        || (cur.ask && !!((cur.submit && cur.submit.cur) || cur.options.some((o) => o.cur && o.other)));   // ask 창: 커서가 Next·직접 입력에 있으면 숫자가 안 먹거나 글로 들어간다. 번호 없는 행(Chat about this)·미리보기 질문(숫자는 커서만 옮긴다)은 화살표+Enter로
       if (!useArrows) await send(String(n));
       else if (!(await moveTo(n))) return { status: 409, error: 'Could not move to that option' };
       if (opt.other && text) {
