@@ -347,8 +347,9 @@ function parseOnboarding(screen) {
     }
     if (out.options.length && out.options.some(o => o.cur)) return out;
   }
-  const workspace = lines.findIndex(l => /^\s*Accessing workspace:\s*$/.test(l));
-  if (workspace >= 0 && /Quick safety check:/.test(text)) {
+  // 2.1.358부터 제목이 'Trust this folder?'이고 'Quick safety check' 줄이 없다
+  const workspace = lines.findIndex(l => /^\s*(?:Accessing workspace:|Trust this folder\?)\s*$/.test(l));
+  if (workspace >= 0 && (/Quick safety check:/.test(text) || /^\s*Files here can run code without asking\./m.test(text))) {
     const out = onboardingDialog('trust', 'Trust this workspace?');
     out.navigation = 'arrows';
     let firstOption = -1;

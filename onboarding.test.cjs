@@ -141,3 +141,14 @@ test('actual unnumbered workspace trust prompt preserves the deny default and us
  const r={target:'trust-test',ch:{captureScreen:async()=>screen(),delay:async()=>{},tmux:async args=>{keys.push(args[3]);if(args[3]==='Down')selected++;}}};
  assert.equal((await action(r,{action:'pick',n:2})).ok,true);assert.deepEqual(keys,['Down','Enter']);
 });
+
+test('the reworded trust prompt (Claude Code 2.1.358) is read the same way; the words in an answer are not', async () => {
+ let selected=1;const keys=[];
+ const screen=()=>`${'─'.repeat(60)}\n Trust this folder?\n\n /tmp/newproj\n\n Files here can run code without asking. Learn more: https://code.claude.com/docs/en/permissions\n\n ${selected===1?'❯':' '} No, exit\n ${selected===2?'❯':' '} Yes, I trust this folder\n\n enter to confirm · esc to cancel`;
+ const d=parseDialog(screen());assert.equal(d.stage,'trust');assert.equal(d.navigation,'arrows');
+ assert.deepEqual(d.options.map(o=>[o.label,o.cur]),[['No, exit',true],['Yes, I trust this folder',false]]);
+ assert.match(d.intro,/\/tmp\/newproj/);assert.match(d.intro,/run code without asking/);
+ const r={target:'trust-358',ch:{captureScreen:async()=>screen(),delay:async()=>{},tmux:async args=>{keys.push(args[3]);if(args[3]==='Down')selected++;}}};
+ assert.equal((await action(r,{action:'pick',n:2})).ok,true);assert.deepEqual(keys,['Down','Enter']);
+ assert.notEqual((parseDialog('● It asks:\n Trust this folder?\n and then you choose.')||{}).stage,'trust');
+});

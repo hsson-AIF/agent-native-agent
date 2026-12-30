@@ -7,7 +7,7 @@ FROM node:24.21.0-bookworm-slim
 
 # Pinned: raise it after checking chat, sessions and the permission prompts with the new version (the server reads its
 # screen). The Codespaces setup (.devcontainer/setup.sh) pins its own.
-ARG CLAUDE_VERSION=2.1.352
+ARG CLAUDE_VERSION=2.1.358
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
