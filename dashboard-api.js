@@ -1027,13 +1027,14 @@ const ACCT_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
             await ctx.injectText(c, true, true);
             // Claude Code가 화면에 남기는 결과 줄로 실제로 바뀌었는지 확인한다('Kept model as …'면 거절된 것)
             await ctx.ch.delay(1200);
-            let screen = ''; try { screen = await ctx.ch.captureScreen(); } catch {}
+            // trimEnd: in a short conversation the pane is blank below the last line, and the slices below count lines from the end
+            let screen = ''; try { screen = (await ctx.ch.captureScreen()).trimEnd(); } catch {}
             // Claude Code 2.1.354+: switching mid-conversation asks 'Switch model? … 1. Yes, switch to <model>' first —
             // the person asked for the switch, so take the default (Yes) and read the result line after it
-            if (c.startsWith('/model') && /Switch model\?/.test(screen.split('\n').slice(-14).join('\n'))) {
+            if (c.startsWith('/model') && /Switch model\?[\s\S]*❯ *1\. Yes, switch to/.test(screen.split('\n').slice(-14).join('\n'))) {
               await ctx.ch.tmux(['send-keys', '-t', ctx.target, 'Enter']).catch(() => {});
               await ctx.ch.delay(1200);
-              try { screen = await ctx.ch.captureScreen(); } catch {}
+              try { screen = (await ctx.ch.captureScreen()).trimEnd(); } catch {}
             }
             const tail = screen.split('\n').slice(-30).join('\n').replace(/`/g, '');
             if (c.startsWith('/model')) {
