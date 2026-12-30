@@ -270,9 +270,9 @@ test('collab box: numbered outbox, checked sends, inbox with unnoted lines', () 
     assert.throws(() => b.send({ type: 'hello' }), /type/);
     assert.throws(() => b.send({ type: 'confirm' }), /agreement/);
     assert.throws(() => b.send([1]), /object/);
-    assert.throws(() => b.send({ type: 'api', api: 'kakao.send' }), /args/);
+    assert.throws(() => b.send({ type: 'api', api: 'telegram.send' }), /args/);
     assert.throws(() => b.send({ type: 'api', api: 'nope', args: {} }), /API name/);
-    assert.strictEqual(b.send({ type: 'api', api: 'kakao.send', args: { text: '체결' } }).type, 'api', 'no agreement needed');
+    assert.strictEqual(b.send({ type: 'api', api: 'telegram.send', args: { text: '체결' } }).type, 'api', 'no agreement needed');
     assert.strictEqual(b.send({ type: 'api-list' }).type, 'api-list');
     const a = b.send({ type: 'propose', giver: 'a-ana', receiver: 'b-ana' });
     const c = b.send({ type: 'confirm', agreement: 'ag-0123abcd' });

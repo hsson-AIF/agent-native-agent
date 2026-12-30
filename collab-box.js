@@ -27,7 +27,7 @@ function createCollabBox(dir) {
       if (!msg || typeof msg !== 'object' || Array.isArray(msg)) throw new Error('a JSON object');
       if (!TYPES.includes(msg.type)) throw new Error(`type: ${TYPES.join(' | ')}`);
       if (msg.type === 'api' || msg.type === 'api-request') {
-        if (!/^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/.test(String(msg.api || ''))) throw new Error('api: the API name, e.g. kakao.send (see {"type":"api-list"})');
+        if (!/^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/.test(String(msg.api || ''))) throw new Error('api: the API name, e.g. telegram.send (see {"type":"api-list"})');
         if (msg.type === 'api' && (!msg.args || typeof msg.args !== 'object' || Array.isArray(msg.args))) throw new Error('args: an object');
       } else if (msg.type !== 'propose' && msg.type !== 'api-list' && !/^ag-[0-9a-f]{8}$/.test(String(msg.agreement || ''))) throw new Error('agreement: the id the Hub gave (ag-xxxxxxxx)');
       const line = JSON.stringify(msg); if (line.length > MAX_LINE) throw new Error('too long (16 KB)');
